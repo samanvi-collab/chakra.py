@@ -289,13 +289,27 @@ export interface ActiveCountdown {
   explanation: string;
 }
 
+export type OperatorRole = 'admin' | 'operator' | 'observer';
+
+export interface OperatorSummary {
+  id: string;
+  name: string;
+  email: string;
+  role: 'admin' | 'operator';
+  active: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
 export interface AuthStatus {
   authenticated: boolean;
   needsSetup: boolean;
   envPasscodeConfigured: boolean;
+  authMode: 'LOCAL_DEV_DEMO' | 'ENV_PASSCODE_GUARDED';
   operatorEmail: string | null;
   operatorName: string | null;
-  role: 'operator' | 'observer';
+  role: OperatorRole;
+  registeredOperatorCount: number;
 }
 
 export interface AppStateSnapshot {

@@ -20,7 +20,7 @@ const CANONICAL_PAYLOAD_EXAMPLE = `{
 }`;
 
 export const DeviceManagementPage: React.FC = () => {
-  const { snapshot, rotateDeviceKey } = useSafeRoute();
+  const { snapshot, authStatus, rotateDeviceKey } = useSafeRoute();
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const [keyError, setKeyError] = useState<string | null>(null);
   const [copiedSketch, setCopiedSketch] = useState(false);
@@ -28,6 +28,8 @@ export const DeviceManagementPage: React.FC = () => {
   const [confirmRotateOpen, setConfirmRotateOpen] = useState(false);
 
   if (!snapshot) return null;
+
+  const isAdmin = authStatus?.role === 'admin';
 
   const { device, hardwareConnectionLabel, gpsAvailable, hardwareTelemetry } = snapshot;
   const telemetryEndpoint = `${window.location.origin}/api/hardware/telemetry`;
@@ -272,12 +274,18 @@ void sendTelemetry(float ax, float ay, float az,
 
             <button
               type="button"
+              disabled={!isAdmin}
               onClick={() => setConfirmRotateOpen(true)}
-              className="w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-white text-xs font-medium rounded-lg transition-colors flex items-center justify-center gap-2"
+              className="w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white text-xs font-medium rounded-lg transition-colors flex items-center justify-center gap-2"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Rotate &amp; Reveal Device Key</span>
             </button>
+            {!isAdmin && (
+              <p className="text-[11px] text-amber-400">
+                Administrator sign-in is required to rotate the ESP32 device key.
+              </p>
+            )}
           </div>
 
           <div className="bg-[#0C1322] border border-slate-800 rounded-xl p-6 space-y-3">

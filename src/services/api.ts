@@ -3,6 +3,8 @@ import type {
   AuthStatus,
   DetectionThresholds,
   EmergencyContact,
+  OperatorRole,
+  OperatorSummary,
   SystemSettings,
 } from '../types/telemetry';
 
@@ -11,6 +13,7 @@ export const API_ENDPOINTS = {
   authSetup: '/api/auth/setup',
   authLogin: '/api/auth/login',
   authLogout: '/api/auth/logout',
+  operators: '/api/operators',
   state: '/api/state',
   telemetry: '/api/telemetry',
   hardwareTelemetry: '/api/hardware/telemetry',
@@ -36,7 +39,10 @@ export function getWebSocketUrl(): string {
 }
 
 function buildHeaders(token: string | null): Record<string, string> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
@@ -44,177 +50,244 @@ function buildHeaders(token: string | null): Record<string, string> {
 }
 
 async function parseJsonResponse<T>(res: Response): Promise<T> {
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
   const text = await res.text();
-  const data = text ? JSON.parse(text) : {};
-  if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
+  const isJson = contentType.includes('application/json');
+
+  if (!isJson) {
+    if (res.status === 404) {
+      throw new Error('Authentication or API endpoint was not found (404). Please verify the backend service.');
+    }
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      throw new Error(`SafeRoute backend is temporarily unavailable (HTTP ${res.status}). Please retry in a moment.`);
+    }
+    if (!res.ok) {
+      throw new Error(`Server returned an unexpected non-JSON error (HTTP ${res.status}).`);
+    }
+    throw new Error('Server returned an unexpected non-JSON response.');
   }
+
+  let data: Record<string, unknown> = {};
+  if (text.trim()) {
+    try {
+      data = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      throw new Error(`Server returned malformed JSON (HTTP ${res.status}).`);
+    }
+  }
+
+  if (!res.ok) {
+    const msg =
+      typeof data?.error === 'string' && data.error.trim()
+        ? data.error
+        : `Request failed (HTTP ${res.status})`;
+    throw new Error(msg);
+  }
+
   return data as T;
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch {
+    throw new Error('Unable to reach the SafeRoute backend server. Check your connection and try again.');
+  }
+  return parseJsonResponse<T>(res);
 }
 
 export const safeRouteApi = {
   async getAuthStatus(token: string | null): Promise<AuthStatus> {
-    const res = await fetch(API_ENDPOINTS.authStatus, {
+    return requestJson<AuthStatus>(API_ENDPOINTS.authStatus, {
       headers: buildHeaders(token),
     });
-    return parseJsonResponse<AuthStatus>(res);
   },
 
   async setupOperator(name: string, email: string, passcode: string) {
-    const res = await fetch(API_ENDPOINTS.authSetup, {
+    return requestJson<{
+      token: string;
+      operatorEmail: string;
+      operatorName: string;
+      role: OperatorRole;
+      authMode: 'LOCAL_DEV_DEMO' | 'ENV_PASSCODE_GUARDED';
+    }>(API_ENDPOINTS.authSetup, {
       method: 'POST',
       headers: buildHeaders(null),
       body: JSON.stringify({ name, email, passcode }),
     });
-    return parseJsonResponse<{
-      token: string;
-      operatorEmail: string;
-      operatorName: string;
-    }>(res);
   },
 
   async loginOperator(email: string, passcode: string) {
-    const res = await fetch(API_ENDPOINTS.authLogin, {
+    return requestJson<{
+      token: string;
+      operatorEmail: string;
+      operatorName: string;
+      role: OperatorRole;
+      authMode: 'LOCAL_DEV_DEMO' | 'ENV_PASSCODE_GUARDED';
+    }>(API_ENDPOINTS.authLogin, {
       method: 'POST',
       headers: buildHeaders(null),
       body: JSON.stringify({ email, passcode }),
     });
-    return parseJsonResponse<{
-      token: string;
-      operatorEmail: string;
-      operatorName: string;
-    }>(res);
   },
 
   async logoutOperator(token: string | null): Promise<void> {
-    await fetch(API_ENDPOINTS.authLogout, {
+    await requestJson<{ ok: boolean }>(API_ENDPOINTS.authLogout, {
       method: 'POST',
+      headers: buildHeaders(token),
+    }).catch(() => undefined);
+  },
+
+  async listOperators(token: string | null) {
+    return requestJson<{ operators: OperatorSummary[] }>(API_ENDPOINTS.operators, {
+      headers: buildHeaders(token),
+    });
+  },
+
+  async createOperator(
+    token: string | null,
+    payload: { name: string; email: string; passcode: string; role: 'admin' | 'operator' }
+  ) {
+    return requestJson<{ operator: OperatorSummary }>(API_ENDPOINTS.operators, {
+      method: 'POST',
+      headers: buildHeaders(token),
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateOperator(
+    token: string | null,
+    id: string,
+    patch: { name?: string; role?: 'admin' | 'operator'; active?: boolean; passcode?: string }
+  ) {
+    return requestJson<{ operator: OperatorSummary }>(
+      `${API_ENDPOINTS.operators}/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        headers: buildHeaders(token),
+        body: JSON.stringify(patch),
+      }
+    );
+  },
+
+  async deleteOperator(token: string | null, id: string) {
+    return requestJson<{ ok: boolean }>(`${API_ENDPOINTS.operators}/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
       headers: buildHeaders(token),
     });
   },
 
   async getState(): Promise<AppStateSnapshot> {
-    const res = await fetch(API_ENDPOINTS.state);
-    return parseJsonResponse<AppStateSnapshot>(res);
+    return requestJson<AppStateSnapshot>(API_ENDPOINTS.state, {
+      headers: { Accept: 'application/json' },
+    });
   },
 
   async sendDemoTelemetry(token: string | null, payload: Record<string, unknown>) {
-    const res = await fetch(API_ENDPOINTS.telemetry, {
+    return requestJson<{
+      ok: boolean;
+      alertState: string;
+      classification: string;
+    }>(API_ENDPOINTS.telemetry, {
       method: 'POST',
       headers: buildHeaders(token),
       body: JSON.stringify({ ...payload, isSimulation: true }),
     });
-    return parseJsonResponse<{
-      ok: boolean;
-      alertState: string;
-      classification: string;
-    }>(res);
   },
 
   async sendSimulatedButton(token: string | null, action: 'cancel' | 'sos') {
-    const res = await fetch(API_ENDPOINTS.deviceButton, {
+    return requestJson<{ ok: boolean; alertState: string }>(API_ENDPOINTS.deviceButton, {
       method: 'POST',
       headers: buildHeaders(token),
       body: JSON.stringify({ isSimulation: true, action }),
     });
-    return parseJsonResponse<{ ok: boolean; alertState: string }>(res);
   },
 
   async stopSimulation(token: string | null) {
-    const res = await fetch(API_ENDPOINTS.simulationStop, {
+    return requestJson<{ ok: boolean }>(API_ENDPOINTS.simulationStop, {
       method: 'POST',
       headers: buildHeaders(token),
     });
-    return parseJsonResponse<{ ok: boolean }>(res);
   },
 
   async clearDemoHistory(token: string | null) {
-    const res = await fetch(API_ENDPOINTS.simulationClear, {
+    return requestJson<AppStateSnapshot>(API_ENDPOINTS.simulationClear, {
       method: 'POST',
       headers: buildHeaders(token),
     });
-    return parseJsonResponse<AppStateSnapshot>(res);
   },
 
   async triggerSos(token: string | null, reason?: string, isSimulation?: boolean) {
-    const res = await fetch(API_ENDPOINTS.sos, {
+    return requestJson<AppStateSnapshot>(API_ENDPOINTS.sos, {
       method: 'POST',
       headers: buildHeaders(token),
       body: JSON.stringify({ reason, isSimulation }),
     });
-    return parseJsonResponse<AppStateSnapshot>(res);
   },
 
   async cancelAlert(token: string | null, source: 'operator' | 'button') {
-    const res = await fetch(API_ENDPOINTS.alertCancel, {
+    return requestJson<AppStateSnapshot>(API_ENDPOINTS.alertCancel, {
       method: 'POST',
       headers: buildHeaders(token),
       body: JSON.stringify({ source }),
     });
-    return parseJsonResponse<AppStateSnapshot>(res);
   },
 
   async acknowledgeIncident(token: string | null, id: string, notes?: string) {
-    const res = await fetch(`${API_ENDPOINTS.incidents}/${encodeURIComponent(id)}/acknowledge`, {
+    return requestJson(`${API_ENDPOINTS.incidents}/${encodeURIComponent(id)}/acknowledge`, {
       method: 'POST',
       headers: buildHeaders(token),
       body: JSON.stringify({ notes }),
     });
-    return parseJsonResponse(res);
   },
 
   async createContact(token: string | null, contact: Omit<EmergencyContact, 'id'>) {
-    const res = await fetch(API_ENDPOINTS.contacts, {
+    return requestJson<EmergencyContact>(API_ENDPOINTS.contacts, {
       method: 'POST',
       headers: buildHeaders(token),
       body: JSON.stringify(contact),
     });
-    return parseJsonResponse<EmergencyContact>(res);
   },
 
   async updateContact(token: string | null, id: string, patch: Partial<EmergencyContact>) {
-    const res = await fetch(`${API_ENDPOINTS.contacts}/${encodeURIComponent(id)}`, {
+    return requestJson<EmergencyContact>(`${API_ENDPOINTS.contacts}/${encodeURIComponent(id)}`, {
       method: 'PUT',
       headers: buildHeaders(token),
       body: JSON.stringify(patch),
     });
-    return parseJsonResponse<EmergencyContact>(res);
   },
 
   async deleteContact(token: string | null, id: string) {
-    const res = await fetch(`${API_ENDPOINTS.contacts}/${encodeURIComponent(id)}`, {
+    return requestJson<{ ok: boolean }>(`${API_ENDPOINTS.contacts}/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: buildHeaders(token),
     });
-    return parseJsonResponse<{ ok: boolean }>(res);
   },
 
   async updateThresholds(token: string | null, thresholds: DetectionThresholds) {
-    const res = await fetch(API_ENDPOINTS.thresholds, {
+    return requestJson<DetectionThresholds>(API_ENDPOINTS.thresholds, {
       method: 'PUT',
       headers: buildHeaders(token),
       body: JSON.stringify(thresholds),
     });
-    return parseJsonResponse<DetectionThresholds>(res);
   },
 
   async updateSettings(
     token: string | null,
     settings: SystemSettings & { vehicleLabel?: string; vehiclePlate?: string }
   ) {
-    const res = await fetch(API_ENDPOINTS.settings, {
+    return requestJson(API_ENDPOINTS.settings, {
       method: 'PUT',
       headers: buildHeaders(token),
       body: JSON.stringify(settings),
     });
-    return parseJsonResponse(res);
   },
 
   async rotateDeviceKey(token: string | null) {
-    const res = await fetch(API_ENDPOINTS.rotateDeviceKey, {
+    return requestJson<{ apiKey: string; apiKeyMasked: string }>(API_ENDPOINTS.rotateDeviceKey, {
       method: 'POST',
       headers: buildHeaders(token),
     });
-    return parseJsonResponse<{ apiKey: string; apiKeyMasked: string }>(res);
   },
 };

@@ -3,7 +3,11 @@ import {
   Activity,
   AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   Cpu,
+  Eye,
+  EyeOff,
+  Loader2,
   Lock,
   Navigation,
   Radio,
@@ -21,10 +25,12 @@ export const LandingPage: React.FC = () => {
     enterObserverMode,
   } = useSafeRoute();
 
-  const [name, setName] = useState('Ankith Kumar');
-  const [email, setEmail] = useState('ankith90kumar@gmail.com');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
   const [passcode, setPasscode] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const needsSetup = authStatus?.needsSetup ?? false;
@@ -32,12 +38,31 @@ export const LandingPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setSuccessMsg(null);
+
+    if (needsSetup && name.trim().length < 2) {
+      setError('Operator name must be at least 2 characters.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError('Please enter a valid operator email address.');
+      return;
+    }
+    if (passcode.length < 4) {
+      setError('Passcode must be at least 4 characters.');
+      return;
+    }
+
     setSubmitting(true);
     const err = needsSetup
-      ? await setupOperator(name, email, passcode)
-      : await loginOperator(email, passcode);
+      ? await setupOperator(name.trim(), email.trim(), passcode)
+      : await loginOperator(email.trim(), passcode);
     setSubmitting(false);
-    if (err) setError(err);
+    if (err) {
+      setError(err);
+    } else {
+      setSuccessMsg('Signed in successfully. Opening SafeRoute Console...');
+    }
   };
 
   return (
@@ -166,19 +191,20 @@ export const LandingPage: React.FC = () => {
                   <Lock className="w-5 h-5 text-sky-400 shrink-0" />
                 </div>
 
-                <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+                <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4">
                   {needsSetup && (
                     <div>
                       <label
                         htmlFor="op-name"
                         className="block text-xs font-medium text-slate-300 mb-1.5"
                       >
-                        Operator Name
+                        Administrator Name
                       </label>
                       <input
                         id="op-name"
                         type="text"
                         required
+                        autoComplete="name"
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         className="w-full px-3.5 py-2.5 bg-[#060A13] border border-slate-700/80 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
@@ -192,16 +218,17 @@ export const LandingPage: React.FC = () => {
                       htmlFor="op-email"
                       className="block text-xs font-medium text-slate-300 mb-1.5"
                     >
-                      Operator Email
+                      Authorized Operator Email
                     </label>
                     <input
                       id="op-email"
                       type="email"
                       required
+                      autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       className="w-full px-3.5 py-2.5 bg-[#060A13] border border-slate-700/80 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
-                      placeholder="operator@saferoute.local"
+                      placeholder="operator@example.com"
                     />
                   </div>
 
@@ -212,22 +239,46 @@ export const LandingPage: React.FC = () => {
                     >
                       {needsSetup ? 'Create Access Passcode (min. 4 chars)' : 'Access Passcode'}
                     </label>
-                    <input
-                      id="op-passcode"
-                      type="password"
-                      required
-                      minLength={4}
-                      value={passcode}
-                      onChange={(e) => setPasscode(e.target.value)}
-                      className="w-full px-3.5 py-2.5 bg-[#060A13] border border-slate-700/80 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
-                      placeholder="••••••••"
-                    />
+                    <div className="relative">
+                      <input
+                        id="op-passcode"
+                        type={showPasscode ? 'text' : 'password'}
+                        required
+                        minLength={4}
+                        autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                        value={passcode}
+                        onChange={(e) => setPasscode(e.target.value)}
+                        className="w-full pl-3.5 pr-10 py-2.5 bg-[#060A13] border border-slate-700/80 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
+                        placeholder="••••••••"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPasscode((prev) => !prev)}
+                        aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200"
+                      >
+                        {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
                   </div>
 
                   {error && (
-                    <div className="p-3 rounded-lg bg-red-950/60 border border-red-800/70 text-xs text-red-200 flex items-center gap-2">
+                    <div
+                      role="alert"
+                      className="p-3 rounded-lg bg-red-950/60 border border-red-800/70 text-xs text-red-200 flex items-center gap-2"
+                    >
                       <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
                       <span>{error}</span>
+                    </div>
+                  )}
+
+                  {successMsg && (
+                    <div
+                      role="status"
+                      className="p-3 rounded-lg bg-emerald-950/60 border border-emerald-700/70 text-xs text-emerald-200 flex items-center gap-2"
+                    >
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>{successMsg}</span>
                     </div>
                   )}
 
@@ -236,6 +287,7 @@ export const LandingPage: React.FC = () => {
                     disabled={submitting}
                     className="w-full py-2.5 px-4 bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-semibold text-sm rounded-lg transition-colors flex items-center justify-center gap-2"
                   >
+                    {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
                     <span>
                       {submitting
                         ? 'Authenticating...'
@@ -243,8 +295,14 @@ export const LandingPage: React.FC = () => {
                         ? 'Claim Operator Console'
                         : 'Sign In to SafeRoute'}
                     </span>
-                    <ArrowRight className="w-4 h-4" />
+                    {!submitting && <ArrowRight className="w-4 h-4" />}
                   </button>
+
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    {authStatus?.envPasscodeConfigured
+                      ? 'Protected by environment passcode and registered operator credentials.'
+                      : 'Local Development / Demo Auth: Individual scrypt-hashed operator accounts stored server-side.'}
+                  </p>
                 </form>
               </div>
 

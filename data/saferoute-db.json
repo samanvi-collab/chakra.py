@@ -1,0 +1,176 @@
+{
+  "operators": [
+    {
+      "id": "op-b8ec34be",
+      "name": "Lead Admin",
+      "email": "admin1@saferoute-test.local",
+      "role": "admin",
+      "salt": "33c5ab6d34a5969758e1a9016c1c6fb8",
+      "passwordHash": "db899db5e4dbf331c60c44e3608ec08457f0541db3a25cd0723ec9f12c367e77d3b6e8b3bd14fec14601f0d1f017cd8273b15f18598ac0e153454fdb0c04040b",
+      "active": true,
+      "createdAt": "2026-11-28T05:03:53.992Z",
+      "lastLoginAt": "2026-11-28T05:03:53.992Z"
+    },
+    {
+      "id": "op-ada29524",
+      "name": "Field Operator",
+      "email": "operator2@saferoute-test.local",
+      "role": "operator",
+      "salt": "75302a7c3277e5278ef8a471faa08732",
+      "passwordHash": "aefe105490d3c51f9ce040190f4fddc62a458ea225ab089c0c1e11d0dc9937466100ea9f707be8207eaa8e1427262c02f61893fc8340ee11b1f5b09dc2bd7308",
+      "active": false,
+      "createdAt": "2026-11-28T05:03:54.074Z",
+      "lastLoginAt": "2026-11-28T05:03:54.135Z"
+    }
+  ],
+  "deviceApiKey": "sr_dev_a231c9b640482621c94978bc",
+  "device": {
+    "id": "SAFEROUTE_001",
+    "name": "SafeRoute Scale Prototype Unit 01",
+    "vehicleLabel": "Demo Chassis MK-I",
+    "vehiclePlate": "IOT-PROTO-01",
+    "firmwareVersion": "1.5.0-esp32",
+    "mcu": "ESP32-WROOM-32D (Dual-Core 240MHz)",
+    "apiKeyMasked": "sr_d••••••••78bc",
+    "registeredAt": "2026-11-28T05:03:48.751Z",
+    "lastSeenAt": null,
+    "lastTransmissionStatus": "WAITING FOR DATA",
+    "healthSummary": "AWAITING_SIGNAL",
+    "packetCount": 0,
+    "demoPacketCount": 0,
+    "components": [
+      {
+        "id": "esp32",
+        "name": "ESP32 Controller Board",
+        "partNumber": "ESP32-WROOM-32D",
+        "interfaceBus": "Wi-Fi 802.11 b/g/n · HTTP/WS",
+        "role": "Main MCU & Sensor Fusion Hub",
+        "status": "OFFLINE",
+        "available": false,
+        "lastCheckedAt": null
+      },
+      {
+        "id": "mpu6050",
+        "name": "MPU6050 6-Axis IMU",
+        "partNumber": "InvenSense MPU-6050",
+        "interfaceBus": "I2C (0x68) · GPIO 21/22",
+        "role": "3-Axis Accelerometer & Gyroscope",
+        "status": "OFFLINE",
+        "available": false,
+        "lastCheckedAt": null
+      },
+      {
+        "id": "sw420",
+        "name": "SW-420 Vibration Sensor",
+        "partNumber": "SW-420 NC Module",
+        "interfaceBus": "Digital/Analog · GPIO 34",
+        "role": "High-Sensitivity Shock & Impact Trigger",
+        "status": "OFFLINE",
+        "available": false,
+        "lastCheckedAt": null
+      },
+      {
+        "id": "neo6m",
+        "name": "NEO-6M GPS Module",
+        "partNumber": "u-blox NEO-6M-0-001",
+        "interfaceBus": "UART2 (9600 bps) · GPIO 16/17",
+        "role": "Satellite Positioning & Velocity",
+        "status": "OFFLINE",
+        "available": false,
+        "lastCheckedAt": null
+      },
+      {
+        "id": "buzzer",
+        "name": "Active Piezo Buzzer",
+        "partNumber": "5V Active Buzzer",
+        "interfaceBus": "Digital PWM · GPIO 25",
+        "role": "Pre-Alert & Local Acoustic Warning",
+        "status": "OFFLINE",
+        "available": false,
+        "lastCheckedAt": null
+      },
+      {
+        "id": "button",
+        "name": "Tactile Emergency / Cancel Button",
+        "partNumber": "Momentary Push Switch",
+        "interfaceBus": "Interrupt Pull-Up · GPIO 26",
+        "role": "False-Alert Cancel & Manual SOS",
+        "status": "OFFLINE",
+        "available": false,
+        "lastCheckedAt": null
+      }
+    ]
+  },
+  "contacts": [
+    {
+      "id": "cnt-1",
+      "name": "Campus Security & Rapid Response",
+      "relationship": "Primary Dispatch Desk",
+      "phone": "+1 (555) 019-9110",
+      "email": "dispatch@saferoute-ops.example",
+      "isPrimary": true,
+      "priority": 1,
+      "notifySms": true,
+      "notifyCall": true,
+      "notifyWhatsapp": false,
+      "notifyEmail": true,
+      "active": true,
+      "verified": true
+    },
+    {
+      "id": "cnt-2",
+      "name": "Dr. Kavita Sharma",
+      "relationship": "Project Supervisor / Safety Lead",
+      "phone": "+1 (555) 014-3820",
+      "email": "supervisor@saferoute-ops.example",
+      "isPrimary": false,
+      "priority": 2,
+      "notifySms": true,
+      "notifyCall": false,
+      "notifyWhatsapp": true,
+      "notifyEmail": true,
+      "active": true,
+      "verified": true
+    },
+    {
+      "id": "cnt-3",
+      "name": "Fleet Family Guardian",
+      "relationship": "Next of Kin",
+      "phone": "+1 (555) 017-4491",
+      "email": "guardian@saferoute-ops.example",
+      "isPrimary": false,
+      "priority": 3,
+      "notifySms": true,
+      "notifyCall": false,
+      "notifyWhatsapp": false,
+      "notifyEmail": false,
+      "active": false,
+      "verified": false
+    }
+  ],
+  "incidents": [],
+  "notificationLogs": [],
+  "thresholds": {
+    "warningGForce": 1.85,
+    "accidentGForce": 2.85,
+    "suddenDeltaGThreshold": 1.15,
+    "warningTiltDeg": 28,
+    "rolloverTiltDeg": 48,
+    "gyroRateThresholdDegS": 95,
+    "vibrationWarningThreshold": 55,
+    "vibrationImpactThreshold": 80,
+    "correlationWindowSec": 5,
+    "postImpactStopSpeedKmh": 8,
+    "requireMultiSensorConfirm": true,
+    "countdownSeconds": 15
+  },
+  "settings": {
+    "unitSystem": "metric",
+    "autoDispatchOnTimeout": true,
+    "buzzerEnabled": true,
+    "audibleDashboardAlerts": true,
+    "telemetryRetentionLimit": 120,
+    "heartbeatTimeoutSec": 15,
+    "geofenceRadiusM": 500
+  }
+}

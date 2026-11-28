@@ -23,6 +23,7 @@ import type {
   NotificationChannel,
   NotificationLogEntry,
   NotificationProvidersStatus,
+  OperatorSummary,
   SensorPacket,
   SystemSettings,
   TelemetryHistoryPoint,
@@ -32,7 +33,19 @@ const PORT = 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_PATH = path.resolve(DATA_DIR, 'saferoute-db.json');
 
-interface OperatorCredential {
+interface OperatorAccount {
+  id: string;
+  name: string;
+  email: string;
+  role: 'admin' | 'operator';
+  salt: string;
+  passwordHash: string;
+  active: boolean;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+interface LegacyOperatorCredential {
   name: string;
   email: string;
   salt: string;
@@ -41,7 +54,8 @@ interface OperatorCredential {
 }
 
 interface PersistedDatabase {
-  operator: OperatorCredential | null;
+  operators: OperatorAccount[];
+  operator?: LegacyOperatorCredential | null;
   deviceApiKey: string;
   device: DeviceInfo;
   contacts: EmergencyContact[];
@@ -56,12 +70,15 @@ const SESSION_SECRET =
 
 interface SessionInfo {
   token: string;
+  userId: string;
   email: string;
   name: string;
+  role: 'admin' | 'operator';
   createdAt: number;
 }
 
 const activeSessions = new Map<string, SessionInfo>();
+const loginAttemptBuckets = new Map<string, { count: number; resetAt: number }>();
 
 function ensureDataDir(): void {
   if (!fs.existsSync(DATA_DIR)) {
@@ -111,7 +128,7 @@ function createInitialDb(): PersistedDatabase {
     `sr_dev_${crypto.randomBytes(12).toString('hex')}`;
 
   return {
-    operator: null,
+    operators: [],
     deviceApiKey: defaultKey,
     device: {
       id: 'SAFEROUTE_001',
@@ -344,9 +361,41 @@ function normalizeDb(parsed: PersistedDatabase): PersistedDatabase {
         : 'NOT_CANCELLED'),
   }));
 
+  let operators: OperatorAccount[] = Array.isArray(parsed.operators)
+    ? parsed.operators.map((op) => ({
+        id: op.id || `op-${crypto.randomBytes(4).toString('hex')}`,
+        name: String(op.name || 'Operator').trim(),
+        email: String(op.email || '').trim().toLowerCase(),
+        role: op.role === 'admin' ? 'admin' : 'operator',
+        salt: String(op.salt || ''),
+        passwordHash: String(op.passwordHash || ''),
+        active: op.active !== undefined ? Boolean(op.active) : true,
+        createdAt: op.createdAt || new Date().toISOString(),
+        lastLoginAt: op.lastLoginAt ?? null,
+      }))
+    : [];
+
+  if (operators.length === 0 && parsed.operator && parsed.operator.email) {
+    operators = [
+      {
+        id: 'op-primary',
+        name: String(parsed.operator.name || 'Lead Operator').trim(),
+        email: String(parsed.operator.email).trim().toLowerCase(),
+        role: 'admin',
+        salt: parsed.operator.salt,
+        passwordHash: parsed.operator.passwordHash,
+        active: true,
+        createdAt: parsed.operator.createdAt || new Date().toISOString(),
+        lastLoginAt: null,
+      },
+    ];
+  }
+
   return {
     ...base,
     ...parsed,
+    operators,
+    operator: undefined,
     device,
     thresholds,
     contacts,
@@ -423,18 +472,59 @@ function verifyPassword(password: string, salt: string, expectedHash: string): b
   return crypto.timingSafeEqual(actual, expected);
 }
 
-function createSession(email: string, name: string): SessionInfo {
+function isValidEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+function getEnvAdminEmails(): string[] {
+  const raw = process.env.SAFEROUTE_ADMIN_EMAILS?.trim() ?? '';
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => isValidEmail(e));
+}
+
+function toOperatorSummary(op: OperatorAccount): OperatorSummary {
+  return {
+    id: op.id,
+    name: op.name,
+    email: op.email,
+    role: op.role,
+    active: op.active,
+    createdAt: op.createdAt,
+    lastLoginAt: op.lastLoginAt,
+  };
+}
+
+function revokeUserSessions(userIdOrEmail: string): void {
+  const key = userIdOrEmail.toLowerCase();
+  for (const [token, sess] of activeSessions.entries()) {
+    if (sess.userId === userIdOrEmail || sess.email.toLowerCase() === key) {
+      activeSessions.delete(token);
+    }
+  }
+}
+
+function createSession(
+  userId: string,
+  email: string,
+  name: string,
+  role: 'admin' | 'operator'
+): SessionInfo {
   const random = crypto.randomBytes(24).toString('hex');
   const sig = crypto
     .createHmac('sha256', SESSION_SECRET)
-    .update(`${email}:${random}`)
+    .update(`${userId}:${email}:${role}:${random}`)
     .digest('hex')
     .slice(0, 16);
   const token = `${random}.${sig}`;
   const session: SessionInfo = {
     token,
+    userId,
     email,
     name,
+    role,
     createdAt: Date.now(),
   };
   activeSessions.set(token, session);
@@ -445,13 +535,42 @@ function getBearerSession(req: Request): SessionInfo | null {
   const auth = req.headers.authorization;
   if (!auth || !auth.startsWith('Bearer ')) return null;
   const token = auth.slice(7).trim();
-  return activeSessions.get(token) ?? null;
+  const session = activeSessions.get(token);
+  if (!session) return null;
+
+  // Re-verify persisted operator is still active if backed by db.operators
+  if (!session.userId.startsWith('env-')) {
+    const account = db.operators.find((o) => o.id === session.userId);
+    if (!account || !account.active) {
+      activeSessions.delete(token);
+      return null;
+    }
+    session.role = account.role;
+    session.name = account.name;
+    session.email = account.email;
+  }
+  return session;
 }
 
 function requireOperatorAuth(req: Request, res: Response, next: NextFunction): void {
   const session = getBearerSession(req);
   if (!session) {
-    res.status(401).json({ error: 'Operator authentication required' });
+    res.status(401).json({ error: 'Operator authentication required. Please sign in.' });
+    return;
+  }
+  next();
+}
+
+function requireAdminAuth(req: Request, res: Response, next: NextFunction): void {
+  const session = getBearerSession(req);
+  if (!session) {
+    res.status(401).json({ error: 'Administrator authentication required. Please sign in.' });
+    return;
+  }
+  if (session.role !== 'admin') {
+    res.status(403).json({
+      error: 'Administrator role required for hardware settings and operator management.',
+    });
     return;
   }
   next();
@@ -1478,103 +1597,180 @@ async function startServer(): Promise<void> {
   app.get('/api/auth/status', (req, res) => {
     const envPasscode = process.env.SAFEROUTE_ADMIN_PASSCODE?.trim() ?? '';
     const session = getBearerSession(req);
+    const activeOperatorsCount = db.operators.filter((op) => op.active).length;
+
     res.json({
       authenticated: Boolean(session),
-      needsSetup: !envPasscode && !db.operator,
+      needsSetup: !envPasscode && db.operators.length === 0,
       envPasscodeConfigured: Boolean(envPasscode),
-      operatorEmail: session?.email ?? db.operator?.email ?? null,
-      operatorName: session?.name ?? db.operator?.name ?? null,
-      role: session ? 'operator' : 'observer',
+      authMode: envPasscode ? 'ENV_PASSCODE_GUARDED' : 'LOCAL_DEV_DEMO',
+      operatorEmail: session?.email ?? null,
+      operatorName: session?.name ?? null,
+      role: session ? session.role : 'observer',
+      registeredOperatorCount: activeOperatorsCount,
     });
   });
 
   app.post('/api/auth/setup', (req, res) => {
     const envPasscode = process.env.SAFEROUTE_ADMIN_PASSCODE?.trim() ?? '';
-    if (envPasscode || db.operator) {
-      res.status(409).json({ error: 'Operator account is already configured. Please sign in.' });
+    if (envPasscode || db.operators.length > 0) {
+      res.status(409).json({
+        error: 'Operator access is already initialized. Please sign in with an authorized account.',
+      });
       return;
     }
 
     const name = String(req.body?.name ?? '').trim();
-    const email = String(req.body?.email ?? '').trim();
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
     const passcode = String(req.body?.passcode ?? '');
 
-    if (!name || !email || passcode.length < 4) {
+    if (name.length < 2 || !isValidEmail(email) || passcode.length < 4) {
       res.status(400).json({
-        error: 'Provide operator name, valid email, and a passcode (minimum 4 characters).',
+        error: 'Provide a valid name (2+ chars), valid email address, and passcode (4+ chars).',
       });
       return;
     }
 
     const salt = crypto.randomBytes(16).toString('hex');
     const passwordHash = hashPassword(passcode, salt);
-    db.operator = {
+    const account: OperatorAccount = {
+      id: `op-${crypto.randomBytes(4).toString('hex')}`,
       name,
       email,
+      role: 'admin',
       salt,
       passwordHash,
+      active: true,
       createdAt: new Date().toISOString(),
+      lastLoginAt: new Date().toISOString(),
     };
+    db.operators.push(account);
     saveDb(db);
 
-    const session = createSession(email, name);
+    const session = createSession(account.id, account.email, account.name, account.role);
     res.status(201).json({
       token: session.token,
       operatorEmail: session.email,
       operatorName: session.name,
+      role: session.role,
+      authMode: 'LOCAL_DEV_DEMO',
     });
   });
 
   app.post('/api/auth/login', (req, res) => {
     const envPasscode = process.env.SAFEROUTE_ADMIN_PASSCODE?.trim() ?? '';
-    const email = String(req.body?.email ?? '').trim();
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
     const passcode = String(req.body?.passcode ?? '');
 
-    if (!passcode) {
-      res.status(400).json({ error: 'Passcode is required.' });
+    if (!isValidEmail(email)) {
+      res.status(400).json({ error: 'Please enter a valid operator email address.' });
+      return;
+    }
+    if (!passcode || passcode.length < 4) {
+      res.status(400).json({ error: 'Please enter your access passcode (minimum 4 characters).' });
       return;
     }
 
-    if (envPasscode) {
-      const a = Buffer.from(passcode);
-      const b = Buffer.from(envPasscode);
-      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-        res.status(401).json({ error: 'Invalid operator passcode.' });
-        return;
-      }
-      const opEmail = email || db.operator?.email || 'operator@saferoute.local';
-      const opName = db.operator?.name || 'Lead Operator';
-      const session = createSession(opEmail, opName);
-      res.json({
-        token: session.token,
-        operatorEmail: session.email,
-        operatorName: session.name,
+    // Rate-limit repeated failed sign-in attempts per IP + email
+    const rateKey = `${req.ip || 'local'}:${email}`;
+    const now = Date.now();
+    const bucket = loginAttemptBuckets.get(rateKey);
+    if (bucket && bucket.resetAt > now && bucket.count >= 12) {
+      res.status(429).json({
+        error: 'Too many failed sign-in attempts. Please wait a few minutes and try again.',
       });
       return;
     }
 
-    if (!db.operator) {
-      res.status(400).json({ error: 'Operator setup required first.' });
+    const recordFailedAttempt = () => {
+      const current = loginAttemptBuckets.get(rateKey);
+      if (!current || current.resetAt <= now) {
+        loginAttemptBuckets.set(rateKey, { count: 1, resetAt: now + 5 * 60 * 1000 });
+      } else {
+        current.count += 1;
+      }
+    };
+
+    // 1. Check registered operator accounts first (each operator has their own salted scrypt hash)
+    const account = db.operators.find((op) => op.email.toLowerCase() === email);
+    if (account) {
+      if (!account.active) {
+        res.status(403).json({
+          error: 'This operator account has been deactivated. Contact an administrator.',
+        });
+        return;
+      }
+
+      const validIndividualPasscode = verifyPassword(passcode, account.salt, account.passwordHash);
+      let validEnvOverride = false;
+      if (!validIndividualPasscode && envPasscode && account.role === 'admin') {
+        const a = Buffer.from(passcode);
+        const b = Buffer.from(envPasscode);
+        validEnvOverride = a.length === b.length && crypto.timingSafeEqual(a, b);
+      }
+
+      if (!validIndividualPasscode && !validEnvOverride) {
+        recordFailedAttempt();
+        res.status(401).json({ error: 'Invalid email or passcode.' });
+        return;
+      }
+
+      loginAttemptBuckets.delete(rateKey);
+      account.lastLoginAt = new Date().toISOString();
+      saveDb(db);
+
+      const session = createSession(account.id, account.email, account.name, account.role);
+      res.json({
+        token: session.token,
+        operatorEmail: session.email,
+        operatorName: session.name,
+        role: session.role,
+        authMode: envPasscode ? 'ENV_PASSCODE_GUARDED' : 'LOCAL_DEV_DEMO',
+      });
       return;
     }
 
-    if (email && email.toLowerCase() !== db.operator.email.toLowerCase()) {
-      res.status(401).json({ error: 'Email does not match registered operator.' });
+    // 2. If SAFEROUTE_ADMIN_PASSCODE is configured, allow explicitly allowlisted admin emails (or initial claim if no operators exist yet)
+    if (envPasscode) {
+      const envAdmins = getEnvAdminEmails();
+      const emailAuthorized =
+        envAdmins.length > 0 ? envAdmins.includes(email) : db.operators.length === 0;
+
+      if (!emailAuthorized) {
+        recordFailedAttempt();
+        res.status(401).json({ error: 'Unauthorized operator email address.' });
+        return;
+      }
+
+      const a = Buffer.from(passcode);
+      const b = Buffer.from(envPasscode);
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        recordFailedAttempt();
+        res.status(401).json({ error: 'Invalid email or passcode.' });
+        return;
+      }
+
+      loginAttemptBuckets.delete(rateKey);
+      const session = createSession(`env-${email}`, email, 'Lead Admin', 'admin');
+      res.json({
+        token: session.token,
+        operatorEmail: session.email,
+        operatorName: session.name,
+        role: session.role,
+        authMode: 'ENV_PASSCODE_GUARDED',
+      });
       return;
     }
 
-    const valid = verifyPassword(passcode, db.operator.salt, db.operator.passwordHash);
-    if (!valid) {
-      res.status(401).json({ error: 'Invalid operator passcode.' });
+    if (db.operators.length === 0) {
+      res.status(400).json({
+        error: 'No operator accounts have been initialized yet. Complete first-time setup first.',
+      });
       return;
     }
 
-    const session = createSession(db.operator.email, db.operator.name);
-    res.json({
-      token: session.token,
-      operatorEmail: session.email,
-      operatorName: session.name,
-    });
+    recordFailedAttempt();
+    res.status(401).json({ error: 'Unauthorized operator email or invalid passcode.' });
   });
 
   app.post('/api/auth/logout', (req, res) => {
@@ -1582,6 +1778,146 @@ async function startServer(): Promise<void> {
     if (session) {
       activeSessions.delete(session.token);
     }
+    res.json({ ok: true });
+  });
+
+  // Authorized Operator Access Management Routes (Admin only)
+  app.get('/api/operators', requireAdminAuth, (_req, res) => {
+    res.json({
+      operators: db.operators.map(toOperatorSummary),
+    });
+  });
+
+  app.post('/api/operators', requireAdminAuth, (req, res) => {
+    const name = String(req.body?.name ?? '').trim();
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
+    const passcode = String(req.body?.passcode ?? '');
+    const role: 'admin' | 'operator' = req.body?.role === 'admin' ? 'admin' : 'operator';
+
+    if (name.length < 2) {
+      res.status(400).json({ error: 'Operator name must be at least 2 characters.' });
+      return;
+    }
+    if (!isValidEmail(email)) {
+      res.status(400).json({ error: 'Provide a valid operator email address.' });
+      return;
+    }
+    if (passcode.length < 4) {
+      res.status(400).json({ error: 'Passcode must be at least 4 characters.' });
+      return;
+    }
+    if (db.operators.some((op) => op.email.toLowerCase() === email)) {
+      res.status(409).json({ error: 'An operator with this email address already exists.' });
+      return;
+    }
+
+    const salt = crypto.randomBytes(16).toString('hex');
+    const passwordHash = hashPassword(passcode, salt);
+    const created: OperatorAccount = {
+      id: `op-${crypto.randomBytes(4).toString('hex')}`,
+      name,
+      email,
+      role,
+      salt,
+      passwordHash,
+      active: true,
+      createdAt: new Date().toISOString(),
+      lastLoginAt: null,
+    };
+    db.operators.push(created);
+    saveDb(db);
+    res.status(201).json({ operator: toOperatorSummary(created) });
+  });
+
+  app.patch('/api/operators/:id', requireAdminAuth, (req, res) => {
+    const session = getBearerSession(req);
+    const target = db.operators.find((op) => op.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'Operator account not found.' });
+      return;
+    }
+
+    const nextRole: 'admin' | 'operator' =
+      req.body?.role !== undefined
+        ? req.body.role === 'admin'
+          ? 'admin'
+          : 'operator'
+        : target.role;
+    const nextActive =
+      req.body?.active !== undefined ? Boolean(req.body.active) : target.active;
+
+    if (session && session.userId === target.id && (!nextActive || nextRole !== 'admin')) {
+      res.status(400).json({
+        error: 'You cannot deactivate or demote your own currently signed-in admin account.',
+      });
+      return;
+    }
+
+    const activeAdminsRemaining = db.operators.filter(
+      (op) => op.id !== target.id && op.active && op.role === 'admin'
+    ).length;
+    if ((target.role === 'admin' && target.active) && (!nextActive || nextRole !== 'admin') && activeAdminsRemaining === 0) {
+      res.status(400).json({
+        error: 'At least one active Administrator account must remain configured.',
+      });
+      return;
+    }
+
+    if (req.body?.name !== undefined) {
+      const nextName = String(req.body.name).trim();
+      if (nextName.length < 2) {
+        res.status(400).json({ error: 'Operator name must be at least 2 characters.' });
+        return;
+      }
+      target.name = nextName;
+    }
+
+    if (req.body?.passcode !== undefined && String(req.body.passcode).length > 0) {
+      const nextPasscode = String(req.body.passcode);
+      if (nextPasscode.length < 4) {
+        res.status(400).json({ error: 'New passcode must be at least 4 characters.' });
+        return;
+      }
+      const salt = crypto.randomBytes(16).toString('hex');
+      target.salt = salt;
+      target.passwordHash = hashPassword(nextPasscode, salt);
+    }
+
+    target.role = nextRole;
+    target.active = nextActive;
+    saveDb(db);
+
+    if (!target.active) {
+      revokeUserSessions(target.id);
+    }
+
+    res.json({ operator: toOperatorSummary(target) });
+  });
+
+  app.delete('/api/operators/:id', requireAdminAuth, (req, res) => {
+    const session = getBearerSession(req);
+    const target = db.operators.find((op) => op.id === req.params.id);
+    if (!target) {
+      res.status(404).json({ error: 'Operator account not found.' });
+      return;
+    }
+    if (session && session.userId === target.id) {
+      res.status(400).json({ error: 'You cannot remove your own currently signed-in account.' });
+      return;
+    }
+    if (target.role === 'admin' && target.active) {
+      const otherAdmins = db.operators.filter(
+        (op) => op.id !== target.id && op.active && op.role === 'admin'
+      ).length;
+      if (otherAdmins === 0) {
+        res.status(400).json({ error: 'Cannot delete the last active Administrator account.' });
+        return;
+      }
+    }
+
+    db.operators = db.operators.filter((op) => op.id !== target.id);
+    revokeUserSessions(target.id);
+    saveDb(db);
     res.json({ ok: true });
   });
 
@@ -2062,7 +2398,7 @@ async function startServer(): Promise<void> {
     res.json(db.thresholds);
   });
 
-  app.put('/api/settings', requireOperatorAuth, (req, res) => {
+  app.put('/api/settings', requireAdminAuth, (req, res) => {
     const b = req.body ?? {};
     db.settings = {
       unitSystem: b.unitSystem === 'imperial' ? 'imperial' : 'metric',
@@ -2097,7 +2433,7 @@ async function startServer(): Promise<void> {
     res.json({ settings: db.settings, device: db.device });
   });
 
-  app.post('/api/devices/rotate-key', requireOperatorAuth, (_req, res) => {
+  app.post('/api/devices/rotate-key', requireAdminAuth, (_req, res) => {
     if (process.env.SAFEROUTE_DEVICE_KEY?.trim()) {
       res.status(409).json({
         error: 'Device key is managed via SAFEROUTE_DEVICE_KEY environment variable.',
@@ -2110,6 +2446,31 @@ async function startServer(): Promise<void> {
     saveDb(db);
     broadcast('state:sync');
     res.json({ apiKey: newKey, apiKeyMasked: db.device.apiKeyMasked });
+  });
+
+  // Always return structured JSON for unknown /api/* routes instead of falling through to SPA HTML
+  app.use('/api', (req, res) => {
+    res.status(404).json({
+      error: `API route not found: ${req.method} ${req.originalUrl}`,
+    });
+  });
+
+  // Always return structured JSON for API parse/runtime errors
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    if (err instanceof SyntaxError && 'body' in err) {
+      res.status(400).json({ error: 'Malformed JSON request payload.' });
+      return;
+    }
+    if (req.path.startsWith('/api')) {
+      console.error('[SafeRoute API Error]', err);
+      res.status(500).json({ error: 'Internal server error while processing API request.' });
+      return;
+    }
+    next(err);
   });
 
   if (process.env.NODE_ENV !== 'production') {

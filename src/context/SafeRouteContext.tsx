@@ -14,6 +14,7 @@ import type {
   DetectionThresholds,
   EmergencyContact,
   NavSection,
+  OperatorSummary,
   SystemSettings,
   WsServerMessage,
 } from '../types/telemetry';
@@ -30,6 +31,8 @@ interface SafeRouteContextValue {
   loading: boolean;
   loadError: string | null;
   authStatus: AuthStatus | null;
+  operators: OperatorSummary[];
+  operatorsLoading: boolean;
   isEntered: boolean;
   activeSection: NavSection;
   setActiveSection: (section: NavSection) => void;
@@ -47,9 +50,22 @@ interface SafeRouteContextValue {
   dismissToast: (id: string) => void;
   enterObserverMode: () => void;
   exitToLanding: () => void;
+  refreshAuthStatus: () => Promise<void>;
   setupOperator: (name: string, email: string, passcode: string) => Promise<string | null>;
   loginOperator: (email: string, passcode: string) => Promise<string | null>;
   logoutOperator: () => Promise<void>;
+  refreshOperators: () => Promise<void>;
+  addOperator: (payload: {
+    name: string;
+    email: string;
+    passcode: string;
+    role: 'admin' | 'operator';
+  }) => Promise<string | null>;
+  updateOperatorAccount: (
+    id: string,
+    patch: { name?: string; role?: 'admin' | 'operator'; active?: boolean; passcode?: string }
+  ) => Promise<string | null>;
+  removeOperatorAccount: (id: string) => Promise<string | null>;
   triggerManualSos: (reason?: string, isSimulation?: boolean) => Promise<void>;
   cancelActiveAlert: (source?: 'operator' | 'button') => Promise<void>;
   acknowledgeIncident: (id: string, notes?: string) => Promise<void>;
@@ -76,6 +92,8 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [loadError, setLoadError] = useState<string | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
+  const [operators, setOperators] = useState<OperatorSummary[]>([]);
+  const [operatorsLoading, setOperatorsLoading] = useState<boolean>(false);
   const [isEntered, setIsEntered] = useState<boolean>(false);
   const [activeSection, setActiveSection] = useState<NavSection>('overview');
   const [wsConnected, setWsConnected] = useState<boolean>(false);
@@ -113,6 +131,26 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   }, []);
 
+  const refreshAuthStatus = useCallback(async () => {
+    await fetchAuthStatus(authToken);
+  }, [authToken, fetchAuthStatus]);
+
+  const refreshOperators = useCallback(async () => {
+    if (!authToken) {
+      setOperators([]);
+      return;
+    }
+    setOperatorsLoading(true);
+    try {
+      const data = await safeRouteApi.listOperators(authToken);
+      setOperators(data.operators);
+    } catch {
+      setOperators([]);
+    } finally {
+      setOperatorsLoading(false);
+    }
+  }, [authToken]);
+
   const fetchInitialState = useCallback(async () => {
     setLoading(true);
     try {
@@ -130,6 +168,14 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     fetchAuthStatus(authToken);
     fetchInitialState();
   }, [fetchAuthStatus, fetchInitialState, authToken]);
+
+  useEffect(() => {
+    if (authToken && authStatus?.role === 'admin') {
+      refreshOperators();
+    } else if (!authToken) {
+      setOperators([]);
+    }
+  }, [authToken, authStatus?.role, refreshOperators]);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -208,10 +254,9 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setAuthToken(data.token);
         await fetchAuthStatus(data.token);
         setIsEntered(true);
-        setAuthModalOpen(false);
         notify({
           tone: 'success',
-          title: 'Operator access initialized',
+          title: 'Administrator access initialized',
           message: `Signed in as ${data.operatorName}`,
         });
         return null;
@@ -229,11 +274,10 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setAuthToken(data.token);
         await fetchAuthStatus(data.token);
         setIsEntered(true);
-        setAuthModalOpen(false);
         notify({
           tone: 'success',
           title: 'Signed in to SafeRoute',
-          message: `Operator session active for ${data.operatorEmail}`,
+          message: `${data.operatorName} (${data.role})`,
         });
         return null;
       } catch (err) {
@@ -292,9 +336,78 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       await safeRouteApi.logoutOperator(authToken).catch(() => undefined);
     }
     setAuthToken(null);
+    setOperators([]);
     await fetchAuthStatus(null);
     setIsEntered(false);
   }, [authToken, fetchAuthStatus, stopBenchSimulation]);
+
+  const addOperator = useCallback(
+    async (payload: {
+      name: string;
+      email: string;
+      passcode: string;
+      role: 'admin' | 'operator';
+    }): Promise<string | null> => {
+      if (!requireAuthOrPrompt()) return 'Sign in required';
+      try {
+        await safeRouteApi.createOperator(authToken, payload);
+        await refreshOperators();
+        await fetchAuthStatus(authToken);
+        notify({
+          tone: 'success',
+          title: 'Authorized operator added',
+          message: `${payload.name} (${payload.role})`,
+        });
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : 'Failed to add operator';
+      }
+    },
+    [authToken, fetchAuthStatus, notify, refreshOperators, requireAuthOrPrompt]
+  );
+
+  const updateOperatorAccount = useCallback(
+    async (
+      id: string,
+      patch: { name?: string; role?: 'admin' | 'operator'; active?: boolean; passcode?: string }
+    ): Promise<string | null> => {
+      if (!requireAuthOrPrompt()) return 'Sign in required';
+      try {
+        await safeRouteApi.updateOperator(authToken, id, patch);
+        await refreshOperators();
+        await fetchAuthStatus(authToken);
+        notify({
+          tone: 'success',
+          title: 'Operator permissions updated',
+        });
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : 'Failed to update operator';
+      }
+    },
+    [authToken, fetchAuthStatus, notify, refreshOperators, requireAuthOrPrompt]
+  );
+
+  const removeOperatorAccount = useCallback(
+    async (id: string): Promise<string | null> => {
+      if (!requireAuthOrPrompt()) return 'Sign in required';
+      try {
+        await safeRouteApi.deleteOperator(authToken, id);
+        await refreshOperators();
+        await fetchAuthStatus(authToken);
+        notify({
+          tone: 'info',
+          title: 'Operator access revoked',
+        });
+        return null;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to remove operator';
+        notify({ tone: 'error', title: 'Operator removal failed', message: msg });
+        return msg;
+      }
+    },
+    [authToken, fetchAuthStatus, notify, refreshOperators, requireAuthOrPrompt]
+  );
 
   const buildScenarioPacket = useCallback((scenario: SimScenario, step: number) => {
     const baseLat = 12.971598 + step * 0.00011;
@@ -689,6 +802,8 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         loading,
         loadError,
         authStatus,
+        operators,
+        operatorsLoading,
         isEntered,
         activeSection,
         setActiveSection,
@@ -706,9 +821,14 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         dismissToast,
         enterObserverMode,
         exitToLanding,
+        refreshAuthStatus,
         setupOperator,
         loginOperator,
         logoutOperator,
+        refreshOperators,
+        addOperator,
+        updateOperatorAccount,
+        removeOperatorAccount,
         triggerManualSos,
         cancelActiveAlert,
         acknowledgeIncident,
