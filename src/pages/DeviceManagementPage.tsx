@@ -29,7 +29,7 @@ export const DeviceManagementPage: React.FC = () => {
 
   if (!snapshot) return null;
 
-  const isAdmin = authStatus?.role === 'admin';
+  const isOperator = authStatus?.role === 'operator';
 
   const { device, hardwareConnectionLabel, gpsAvailable, hardwareTelemetry } = snapshot;
   const telemetryEndpoint = `${window.location.origin}/api/hardware/telemetry`;
@@ -274,16 +274,16 @@ void sendTelemetry(float ax, float ay, float az,
 
             <button
               type="button"
-              disabled={!isAdmin}
+              disabled={!isOperator}
               onClick={() => setConfirmRotateOpen(true)}
               className="w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white text-xs font-medium rounded-lg transition-colors flex items-center justify-center gap-2"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Rotate &amp; Reveal Device Key</span>
             </button>
-            {!isAdmin && (
+            {!isOperator && (
               <p className="text-[11px] text-amber-400">
-                Administrator sign-in is required to rotate the ESP32 device key.
+                Operator sign-in is required to rotate the ESP32 device key.
               </p>
             )}
           </div>

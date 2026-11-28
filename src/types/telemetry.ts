@@ -289,13 +289,13 @@ export interface ActiveCountdown {
   explanation: string;
 }
 
-export type OperatorRole = 'admin' | 'operator' | 'observer';
+export type OperatorRole = 'operator' | 'user' | 'observer';
 
 export interface OperatorSummary {
   id: string;
   name: string;
   email: string;
-  role: 'admin' | 'operator';
+  role: 'operator' | 'user';
   active: boolean;
   createdAt: string;
   lastLoginAt: string | null;
@@ -305,10 +305,13 @@ export interface AuthStatus {
   authenticated: boolean;
   needsSetup: boolean;
   envPasscodeConfigured: boolean;
-  authMode: 'LOCAL_DEV_DEMO' | 'ENV_PASSCODE_GUARDED';
+  envOperatorSecretConfigured: boolean;
+  authMode: 'SELF_REGISTRATION' | 'ENV_OPERATOR_GUARDED';
+  storageMode: 'REDIS_PERSISTENT' | 'LOCAL_FILE' | 'EPHEMERAL_SERVERLESS';
   operatorEmail: string | null;
   operatorName: string | null;
   role: OperatorRole;
+  registeredUserCount: number;
   registeredOperatorCount: number;
 }
 

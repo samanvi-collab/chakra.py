@@ -23,6 +23,7 @@ export const SettingsPage: React.FC = () => {
     operators,
     operatorsLoading,
     updateSettings,
+    authorizeAsOperator,
     addOperator,
     updateOperatorAccount,
     removeOperatorAccount,
@@ -35,16 +36,22 @@ export const SettingsPage: React.FC = () => {
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Add Operator Form State
+  // User -> Operator self-authorization code state
+  const [upgradeCode, setUpgradeCode] = useState('');
+  const [upgradeBusy, setUpgradeBusy] = useState(false);
+  const [upgradeError, setUpgradeError] = useState<string | null>(null);
+  const [upgradeSuccess, setUpgradeSuccess] = useState<string | null>(null);
+
+  // Add User / Operator Form State
   const [opName, setOpName] = useState('');
   const [opEmail, setOpEmail] = useState('');
   const [opPasscode, setOpPasscode] = useState('');
   const [opShowPasscode, setOpShowPasscode] = useState(false);
-  const [opRole, setOpRole] = useState<'operator' | 'admin'>('operator');
+  const [opRole, setOpRole] = useState<'operator' | 'user'>('user');
   const [opError, setOpError] = useState<string | null>(null);
   const [opSaving, setOpSaving] = useState(false);
 
-  // Passcode Reset & Delete Confirm State
+  // Password Reset & Delete Confirm State
   const [resetTarget, setResetTarget] = useState<OperatorSummary | null>(null);
   const [resetPasscode, setResetPasscode] = useState('');
   const [resetError, setResetError] = useState<string | null>(null);
@@ -60,7 +67,8 @@ export const SettingsPage: React.FC = () => {
 
   if (!snapshot || !form) return null;
 
-  const isAdmin = authStatus?.role === 'admin';
+  const isOperator = authStatus?.role === 'operator';
+  const isSignedInUser = authStatus?.authenticated && authStatus?.role === 'user';
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -78,22 +86,41 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
-  const handleAddOperator = async (e: React.FormEvent) => {
+  const handleUpgradeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUpgradeError(null);
+    setUpgradeSuccess(null);
+    if (!upgradeCode.trim()) {
+      setUpgradeError('Enter the Operator Authorization Code configured on the server.');
+      return;
+    }
+    setUpgradeBusy(true);
+    const err = await authorizeAsOperator(upgradeCode.trim());
+    setUpgradeBusy(false);
+    if (err) {
+      setUpgradeError(err);
+    } else {
+      setUpgradeCode('');
+      setUpgradeSuccess('Account authorized as Operator.');
+    }
+  };
+
+  const handleAddAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setOpError(null);
 
     const trimmedName = opName.trim();
     const trimmedEmail = opEmail.trim().toLowerCase();
     if (trimmedName.length < 2) {
-      setOpError('Operator name must be at least 2 characters.');
+      setOpError('Full name must be at least 2 characters.');
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setOpError('Please enter a valid email address.');
       return;
     }
-    if (opPasscode.length < 4) {
-      setOpError('Passcode must be at least 4 characters.');
+    if (opPasscode.length < 6) {
+      setOpError('Password must be at least 6 characters.');
       return;
     }
 
@@ -114,15 +141,15 @@ export const SettingsPage: React.FC = () => {
     setOpName('');
     setOpEmail('');
     setOpPasscode('');
-    setOpRole('operator');
+    setOpRole('user');
   };
 
   const handleResetPasscode = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resetTarget) return;
     setResetError(null);
-    if (resetPasscode.length < 4) {
-      setResetError('New passcode must be at least 4 characters.');
+    if (resetPasscode.length < 6) {
+      setResetError('New password must be at least 6 characters.');
       return;
     }
     const err = await updateOperatorAccount(resetTarget.id, { passcode: resetPasscode });
@@ -134,6 +161,13 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
+  const storageLabel =
+    authStatus?.storageMode === 'REDIS_PERSISTENT'
+      ? 'Persistent Redis / Vercel KV Store'
+      : authStatus?.storageMode === 'EPHEMERAL_SERVERLESS'
+      ? 'Serverless Temporary Store (attach KV/Redis env vars for multi-instance persistence)'
+      : 'Local Server Data Store';
+
   return (
     <div className="max-w-4xl space-y-6">
       <form onSubmit={handleSave} className="space-y-6">
@@ -143,9 +177,9 @@ export const SettingsPage: React.FC = () => {
               <Settings className="w-4 h-4 text-sky-400" />
               <h2 className="text-base font-semibold text-white">Vehicle &amp; Hardware Identity</h2>
             </div>
-            {!isAdmin && (
+            {!isOperator && (
               <span className="text-[11px] font-mono text-amber-400">
-                Administrator permission required to modify settings
+                Operator permission required to modify settings
               </span>
             )}
           </div>
@@ -251,7 +285,7 @@ export const SettingsPage: React.FC = () => {
             </div>
             <button
               type="submit"
-              disabled={!isAdmin}
+              disabled={!isOperator}
               className="px-5 py-2.5 bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold text-xs rounded-lg transition-colors flex items-center gap-1.5"
             >
               <Check className="w-4 h-4" />
@@ -261,24 +295,28 @@ export const SettingsPage: React.FC = () => {
         </div>
       </form>
 
-      {/* Multi-Operator Access & Role-Based Permissions */}
+      {/* Role-Based Access & Account Authorization */}
       <div className="bg-[#0C1322] border border-slate-800 rounded-xl p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800/80">
           <div className="flex items-center gap-2">
             <Users className="w-4 h-4 text-sky-400" />
             <div>
               <h3 className="text-base font-semibold text-white">
-                Authorized Operators &amp; Role-Based Access
+                Users &amp; Operator Role Authorization
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Manage multiple operator accounts with individual passcodes and permissions.
+                Standard Users have read-only monitoring access; authorized Operators manage alerts and hardware.
               </p>
             </div>
           </div>
 
           <div className="text-xs font-mono text-slate-300">
-            Session:{' '}
-            <span className="text-sky-400 font-semibold uppercase">
+            Session Role:{' '}
+            <span
+              className={`font-semibold uppercase ${
+                isOperator ? 'text-sky-400' : 'text-amber-400'
+              }`}
+            >
               {authStatus?.role ?? 'observer'}
             </span>
           </div>
@@ -288,42 +326,75 @@ export const SettingsPage: React.FC = () => {
           <Info className="w-4 h-4 text-sky-400 mt-0.5 shrink-0" />
           <div className="space-y-1">
             <div>
-              <strong className="text-slate-200">Authentication Mode:</strong>{' '}
-              {authStatus?.envPasscodeConfigured
-                ? 'Environment Passcode Guarded (server-side verification)'
-                : 'Local Development / Demo Auth (server-side scrypt hashes stored locally)'}
+              <strong className="text-slate-200">Account Storage:</strong> {storageLabel}
             </div>
             <div>
               <strong className="text-slate-200">Roles:</strong>{' '}
-              <span className="text-sky-300">Admin</span> (full hardware settings, key rotation,
-              operator management &amp; emergency dispatch) ·{' '}
-              <span className="text-emerald-300">Operator</span> (emergency SOS, alert cancel,
-              contacts, thresholds, demo mode) ·{' '}
-              <span className="text-slate-300">Observer</span> (read-only telemetry).
+              <span className="text-sky-300">Operator</span> (manage emergency alerts, SOS,
+              contacts, thresholds, hardware settings, device keys &amp; user authorizations) ·{' '}
+              <span className="text-amber-300">User</span> (view dashboard, device status, GPS
+              location &amp; incident history).
             </div>
           </div>
         </div>
 
-        {!isAdmin ? (
-          <div className="p-4 rounded-lg bg-[#070B15] border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="text-xs text-slate-300">
-              {authStatus?.authenticated
-                ? `Signed in as ${authStatus.operatorEmail} (${authStatus.role}). Administrator privileges are required to view or manage operator accounts.`
-                : 'Sign in with an Administrator account to add or manage authorized operators.'}
+        {!isOperator ? (
+          <div className="space-y-4">
+            <div className="p-4 rounded-lg bg-[#070B15] border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-slate-300">
+                {authStatus?.authenticated
+                  ? `Signed in as ${authStatus.operatorEmail} (${authStatus.role.toUpperCase()}). Your account can view telemetry, GPS tracking, and incident history. Operator authorization is required to manage alerts or modify settings.`
+                  : 'Sign in with an Operator account (or register and get authorized by an Operator) to manage alerts and hardware settings.'}
+              </div>
+              {!authStatus?.authenticated && (
+                <button
+                  type="button"
+                  onClick={() => setAuthModalOpen(true)}
+                  className="px-4 py-2 text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-lg shrink-0"
+                >
+                  Sign In / Register
+                </button>
+              )}
             </div>
-            {!authStatus?.authenticated && (
-              <button
-                type="button"
-                onClick={() => setAuthModalOpen(true)}
-                className="px-4 py-2 text-xs font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 rounded-lg shrink-0"
+
+            {isSignedInUser && (
+              <form
+                onSubmit={handleUpgradeSubmit}
+                className="p-4 rounded-lg bg-[#070B15] border border-slate-800 space-y-3"
               >
-                Sign In as Admin
-              </button>
+                <div className="text-xs font-semibold text-white flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Authorize This Account as Operator</span>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  {authStatus?.envOperatorSecretConfigured
+                    ? 'Enter the server-configured Operator Authorization Code, or ask an existing Operator to promote your account.'
+                    : 'Ask an existing Operator to promote your email in Settings, or configure SAFEROUTE_OPERATOR_SECRET in server environment variables.'}
+                </p>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <input
+                    type="password"
+                    value={upgradeCode}
+                    onChange={(e) => setUpgradeCode(e.target.value)}
+                    placeholder="Enter Operator Authorization Code"
+                    className="flex-1 px-3 py-2 bg-[#060A13] border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-sky-400"
+                  />
+                  <button
+                    type="submit"
+                    disabled={upgradeBusy}
+                    className="px-4 py-2 text-xs font-semibold bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 rounded-lg shrink-0"
+                  >
+                    {upgradeBusy ? 'Verifying...' : 'Authorize Operator'}
+                  </button>
+                </div>
+                {upgradeError && <div className="text-xs text-red-400">{upgradeError}</div>}
+                {upgradeSuccess && <div className="text-xs text-emerald-400">{upgradeSuccess}</div>}
+              </form>
             )}
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Existing Operators List */}
+            {/* Existing Accounts List */}
             <div className="lg:col-span-7 space-y-3">
               <div className="text-xs font-mono uppercase tracking-wider text-slate-400">
                 Registered Accounts ({operators.length})
@@ -331,11 +402,11 @@ export const SettingsPage: React.FC = () => {
 
               {operatorsLoading ? (
                 <div className="p-6 text-center text-xs text-slate-500 border border-slate-800 rounded-lg">
-                  Loading authorized operators...
+                  Loading registered accounts...
                 </div>
               ) : operators.length === 0 ? (
                 <div className="p-6 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-lg">
-                  No local operator accounts registered yet. Add an operator on the right.
+                  No registered accounts stored yet. Add a User or Operator on the right.
                 </div>
               ) : (
                 <div className="divide-y divide-slate-800/80 border border-slate-800 rounded-lg bg-[#070B15]">
@@ -366,9 +437,9 @@ export const SettingsPage: React.FC = () => {
                           <div className="flex items-center gap-1.5">
                             <span
                               className={`text-[11px] font-mono font-semibold uppercase px-2 py-0.5 rounded border ${
-                                op.role === 'admin'
+                                op.role === 'operator'
                                   ? 'text-sky-300 border-sky-500/40 bg-sky-500/10'
-                                  : 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10'
+                                  : 'text-amber-300 border-amber-500/40 bg-amber-500/10'
                               }`}
                             >
                               {op.role}
@@ -391,12 +462,12 @@ export const SettingsPage: React.FC = () => {
                             disabled={isSelf}
                             onClick={() =>
                               updateOperatorAccount(op.id, {
-                                role: op.role === 'admin' ? 'operator' : 'admin',
+                                role: op.role === 'operator' ? 'user' : 'operator',
                               })
                             }
                             className="px-2.5 py-1 text-[11px] font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 rounded-md"
                           >
-                            Switch to {op.role === 'admin' ? 'Operator' : 'Admin'}
+                            {op.role === 'operator' ? 'Demote to User' : 'Authorize as Operator'}
                           </button>
 
                           <button
@@ -418,7 +489,7 @@ export const SettingsPage: React.FC = () => {
                             className="px-2.5 py-1 text-[11px] font-medium bg-slate-800 hover:bg-slate-700 text-sky-300 rounded-md inline-flex items-center gap-1"
                           >
                             <KeyRound className="w-3 h-3" />
-                            <span>Reset Passcode</span>
+                            <span>Reset Password</span>
                           </button>
 
                           {!isSelf && (
@@ -444,16 +515,16 @@ export const SettingsPage: React.FC = () => {
                   className="p-3.5 rounded-lg bg-[#070B15] border border-sky-500/40 space-y-2.5"
                 >
                   <div className="text-xs font-semibold text-white">
-                    Reset Passcode for {resetTarget.email}
+                    Reset Password for {resetTarget.email}
                   </div>
                   <div className="flex items-center gap-2">
                     <input
                       type="password"
                       required
-                      minLength={4}
+                      minLength={6}
                       value={resetPasscode}
                       onChange={(e) => setResetPasscode(e.target.value)}
-                      placeholder="New passcode (min. 4 chars)"
+                      placeholder="New password (min. 6 chars)"
                       className="flex-1 px-3 py-1.5 bg-[#060A13] border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-sky-400"
                     />
                     <button
@@ -475,15 +546,15 @@ export const SettingsPage: React.FC = () => {
               )}
             </div>
 
-            {/* Add Authorized Operator Form */}
+            {/* Add Account Form */}
             <form
-              onSubmit={handleAddOperator}
+              onSubmit={handleAddAccount}
               noValidate
               className="lg:col-span-5 p-4 rounded-xl bg-[#070B15] border border-slate-800 space-y-3.5 h-fit"
             >
               <div className="flex items-center gap-2 text-sm font-semibold text-white">
                 <UserPlus className="w-4 h-4 text-sky-400" />
-                <span>Authorize New Operator</span>
+                <span>Create User or Operator</span>
               </div>
 
               <div>
@@ -499,33 +570,33 @@ export const SettingsPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs text-slate-300 mb-1">Operator Email</label>
+                <label className="block text-xs text-slate-300 mb-1">Email Address</label>
                 <input
                   type="email"
                   required
                   value={opEmail}
                   onChange={(e) => setOpEmail(e.target.value)}
-                  placeholder="operator2@example.com"
+                  placeholder="name@example.com"
                   className="w-full px-3 py-2 bg-[#060A13] border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-sky-400"
                 />
               </div>
 
               <div>
-                <label className="block text-xs text-slate-300 mb-1">Individual Passcode</label>
+                <label className="block text-xs text-slate-300 mb-1">Password</label>
                 <div className="relative">
                   <input
                     type={opShowPasscode ? 'text' : 'password'}
                     required
-                    minLength={4}
+                    minLength={6}
                     value={opPasscode}
                     onChange={(e) => setOpPasscode(e.target.value)}
-                    placeholder="Minimum 4 characters"
+                    placeholder="Minimum 6 characters"
                     className="w-full pl-3 pr-9 py-2 bg-[#060A13] border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-sky-400"
                   />
                   <button
                     type="button"
                     onClick={() => setOpShowPasscode((prev) => !prev)}
-                    aria-label={opShowPasscode ? 'Hide passcode' : 'Show passcode'}
+                    aria-label={opShowPasscode ? 'Hide password' : 'Show password'}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
                   >
                     {opShowPasscode ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -534,14 +605,14 @@ export const SettingsPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs text-slate-300 mb-1">Access Role</label>
+                <label className="block text-xs text-slate-300 mb-1">Account Role</label>
                 <select
                   value={opRole}
-                  onChange={(e) => setOpRole(e.target.value === 'admin' ? 'admin' : 'operator')}
+                  onChange={(e) => setOpRole(e.target.value === 'operator' ? 'operator' : 'user')}
                   className="w-full px-3 py-2 bg-[#060A13] border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-sky-400"
                 >
-                  <option value="operator">Operator — Emergency Dispatch &amp; Monitoring</option>
-                  <option value="admin">Administrator — Full Hardware &amp; User Control</option>
+                  <option value="user">User — Read-Only Dashboard, GPS &amp; History</option>
+                  <option value="operator">Operator — Alerts, Hardware &amp; Access Control</option>
                 </select>
               </div>
 
@@ -558,7 +629,7 @@ export const SettingsPage: React.FC = () => {
                 className="w-full py-2.5 px-4 bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5"
               >
                 <ShieldCheck className="w-4 h-4" />
-                <span>{opSaving ? 'Creating...' : 'Add Authorized Operator'}</span>
+                <span>{opSaving ? 'Creating...' : 'Create Account'}</span>
               </button>
             </form>
           </div>
@@ -567,13 +638,13 @@ export const SettingsPage: React.FC = () => {
 
       <ConfirmDialog
         open={pendingDeleteOp !== null}
-        title="Revoke Operator Access?"
+        title="Remove Account?"
         description={
           pendingDeleteOp
-            ? `Remove ${pendingDeleteOp.name} (${pendingDeleteOp.email}) from SafeRoute authorized operators? Any active sessions for this user will be immediately terminated.`
+            ? `Remove ${pendingDeleteOp.name} (${pendingDeleteOp.email}) from SafeRoute? Any active sessions for this user will be rejected.`
             : ''
         }
-        confirmLabel="Remove Operator"
+        confirmLabel="Remove Account"
         danger
         onCancel={() => setPendingDeleteOp(null)}
         onConfirm={async () => {

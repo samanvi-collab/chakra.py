@@ -51,19 +51,26 @@ interface SafeRouteContextValue {
   enterObserverMode: () => void;
   exitToLanding: () => void;
   refreshAuthStatus: () => Promise<void>;
-  setupOperator: (name: string, email: string, passcode: string) => Promise<string | null>;
-  loginOperator: (email: string, passcode: string) => Promise<string | null>;
+  registerAccount: (
+    name: string,
+    email: string,
+    password: string,
+    operatorCode?: string
+  ) => Promise<string | null>;
+  setupOperator: (name: string, email: string, password: string) => Promise<string | null>;
+  loginOperator: (email: string, password: string) => Promise<string | null>;
+  authorizeAsOperator: (operatorCode: string) => Promise<string | null>;
   logoutOperator: () => Promise<void>;
   refreshOperators: () => Promise<void>;
   addOperator: (payload: {
     name: string;
     email: string;
     passcode: string;
-    role: 'admin' | 'operator';
+    role: 'operator' | 'user';
   }) => Promise<string | null>;
   updateOperatorAccount: (
     id: string,
-    patch: { name?: string; role?: 'admin' | 'operator'; active?: boolean; passcode?: string }
+    patch: { name?: string; role?: 'operator' | 'user'; active?: boolean; passcode?: string }
   ) => Promise<string | null>;
   removeOperatorAccount: (id: string) => Promise<string | null>;
   triggerManualSos: (reason?: string, isSimulation?: boolean) => Promise<void>;
@@ -170,9 +177,9 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [fetchAuthStatus, fetchInitialState, authToken]);
 
   useEffect(() => {
-    if (authToken && authStatus?.role === 'admin') {
+    if (authToken && authStatus?.role === 'operator') {
       refreshOperators();
-    } else if (!authToken) {
+    } else {
       setOperators([]);
     }
   }, [authToken, authStatus?.role, refreshOperators]);
@@ -181,13 +188,22 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
     let unmounted = false;
+    let failedAttempts = 0;
+    let everOpened = false;
 
     const connect = () => {
       if (unmounted) return;
-      ws = new WebSocket(getWebSocketUrl());
+      try {
+        ws = new WebSocket(getWebSocketUrl());
+      } catch {
+        setWsConnected(false);
+        return;
+      }
 
       ws.onopen = () => {
         if (!unmounted) {
+          everOpened = true;
+          failedAttempts = 0;
           setWsConnected(true);
           setLoadError(null);
         }
@@ -206,10 +222,16 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       };
 
       ws.onclose = () => {
-        if (!unmounted) {
-          setWsConnected(false);
-          reconnectTimer = window.setTimeout(connect, 2000);
+        if (unmounted) return;
+        setWsConnected(false);
+        if (!everOpened) {
+          failedAttempts += 1;
+          // On serverless hosts like Vercel, WebSockets are unsupported; fall back cleanly to HTTP polling
+          if (failedAttempts >= 2) {
+            return;
+          }
         }
+        reconnectTimer = window.setTimeout(connect, 2500);
       };
 
       ws.onerror = () => {
@@ -226,18 +248,61 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
   }, []);
 
+  // Automatic HTTP polling fallback whenever WebSocket is unavailable (e.g., Vercel Serverless)
+  useEffect(() => {
+    if (wsConnected) return;
+    let cancelled = false;
+    const poll = async () => {
+      if (cancelled || document.visibilityState === 'hidden') return;
+      try {
+        const data = await safeRouteApi.getState();
+        if (!cancelled) {
+          setSnapshot(data);
+          setLoadError(null);
+          setLoading(false);
+        }
+      } catch {
+        // Keep last snapshot during transient network blips
+      }
+    };
+    const timer = window.setInterval(poll, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [wsConnected]);
+
+  const syncSnapshotIfPolling = useCallback(async () => {
+    if (wsConnected) return;
+    try {
+      const data = await safeRouteApi.getState();
+      setSnapshot(data);
+    } catch {
+      // Ignore transient poll error
+    }
+  }, [wsConnected]);
+
   const requireAuthOrPrompt = useCallback((): boolean => {
     if (!authToken) {
       setAuthModalOpen(true);
       notify({
         tone: 'info',
-        title: 'Operator sign-in required',
-        message: 'Sign in with your operator passcode to run controls or modify settings.',
+        title: 'Sign-in required',
+        message: 'Sign in with an authorized Operator account to run controls or modify settings.',
+      });
+      return false;
+    }
+    if (authStatus?.role !== 'operator') {
+      notify({
+        tone: 'warning',
+        title: 'Operator permissions required',
+        message:
+          'Your account has standard User (view-only) access. Request Operator authorization in Settings.',
       });
       return false;
     }
     return true;
-  }, [authToken, notify]);
+  }, [authStatus?.role, authToken, notify]);
 
   const enterObserverMode = useCallback(() => {
     setIsEntered(true);
@@ -247,16 +312,47 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setIsEntered(false);
   }, []);
 
-  const setupOperator = useCallback(
-    async (name: string, email: string, passcode: string): Promise<string | null> => {
+  const registerAccount = useCallback(
+    async (
+      name: string,
+      email: string,
+      password: string,
+      operatorCode?: string
+    ): Promise<string | null> => {
       try {
-        const data = await safeRouteApi.setupOperator(name, email, passcode);
+        const data = await safeRouteApi.registerAccount(name, email, password, operatorCode);
         setAuthToken(data.token);
         await fetchAuthStatus(data.token);
         setIsEntered(true);
         notify({
           tone: 'success',
-          title: 'Administrator access initialized',
+          title:
+            data.role === 'operator'
+              ? 'Operator account registered'
+              : 'User account registered',
+          message:
+            data.role === 'operator'
+              ? `Signed in as ${data.operatorName} (Operator)`
+              : `Signed in as ${data.operatorName} (Standard User · View-Only)`,
+        });
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : 'Network error during registration';
+      }
+    },
+    [fetchAuthStatus, notify]
+  );
+
+  const setupOperator = useCallback(
+    async (name: string, email: string, password: string): Promise<string | null> => {
+      try {
+        const data = await safeRouteApi.setupOperator(name, email, password);
+        setAuthToken(data.token);
+        await fetchAuthStatus(data.token);
+        setIsEntered(true);
+        notify({
+          tone: 'success',
+          title: 'Primary Operator access initialized',
           message: `Signed in as ${data.operatorName}`,
         });
         return null;
@@ -268,16 +364,16 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const loginOperator = useCallback(
-    async (email: string, passcode: string): Promise<string | null> => {
+    async (email: string, password: string): Promise<string | null> => {
       try {
-        const data = await safeRouteApi.loginOperator(email, passcode);
+        const data = await safeRouteApi.loginOperator(email, password);
         setAuthToken(data.token);
         await fetchAuthStatus(data.token);
         setIsEntered(true);
         notify({
           tone: 'success',
           title: 'Signed in to SafeRoute',
-          message: `${data.operatorName} (${data.role})`,
+          message: `${data.operatorName} (${data.role === 'operator' ? 'Operator' : 'Standard User'})`,
         });
         return null;
       } catch (err) {
@@ -287,15 +383,36 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [fetchAuthStatus, notify]
   );
 
+  const authorizeAsOperator = useCallback(
+    async (operatorCode: string): Promise<string | null> => {
+      if (!authToken) return 'Please sign in first.';
+      try {
+        const data = await safeRouteApi.authorizeAsOperator(authToken, operatorCode);
+        setAuthToken(data.token);
+        await fetchAuthStatus(data.token);
+        notify({
+          tone: 'success',
+          title: 'Operator permissions granted',
+          message: 'Your account now has full Operator access.',
+        });
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : 'Authorization failed';
+      }
+    },
+    [authToken, fetchAuthStatus, notify]
+  );
+
   const stopBenchSimulation = useCallback(async () => {
     if (simTimerRef.current !== null) {
       window.clearInterval(simTimerRef.current);
       simTimerRef.current = null;
     }
     setSimRunning(false);
-    if (!authToken) return;
+    if (!authToken || authStatus?.role !== 'operator') return;
     try {
       await safeRouteApi.stopSimulation(authToken);
+      await syncSnapshotIfPolling();
       notify({
         tone: 'info',
         title: 'Demonstration Mode stopped',
@@ -304,7 +421,7 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     } catch {
       // Ignore stop error
     }
-  }, [authToken, notify]);
+  }, [authStatus?.role, authToken, notify, syncSnapshotIfPolling]);
 
   const clearDemoHistory = useCallback(async () => {
     if (!requireAuthOrPrompt()) return;
@@ -346,21 +463,21 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       name: string;
       email: string;
       passcode: string;
-      role: 'admin' | 'operator';
+      role: 'operator' | 'user';
     }): Promise<string | null> => {
-      if (!requireAuthOrPrompt()) return 'Sign in required';
+      if (!requireAuthOrPrompt()) return 'Operator sign-in required';
       try {
         await safeRouteApi.createOperator(authToken, payload);
         await refreshOperators();
         await fetchAuthStatus(authToken);
         notify({
           tone: 'success',
-          title: 'Authorized operator added',
+          title: payload.role === 'operator' ? 'Authorized operator added' : 'User account added',
           message: `${payload.name} (${payload.role})`,
         });
         return null;
       } catch (err) {
-        return err instanceof Error ? err.message : 'Failed to add operator';
+        return err instanceof Error ? err.message : 'Failed to create account';
       }
     },
     [authToken, fetchAuthStatus, notify, refreshOperators, requireAuthOrPrompt]
@@ -369,20 +486,20 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const updateOperatorAccount = useCallback(
     async (
       id: string,
-      patch: { name?: string; role?: 'admin' | 'operator'; active?: boolean; passcode?: string }
+      patch: { name?: string; role?: 'operator' | 'user'; active?: boolean; passcode?: string }
     ): Promise<string | null> => {
-      if (!requireAuthOrPrompt()) return 'Sign in required';
+      if (!requireAuthOrPrompt()) return 'Operator sign-in required';
       try {
         await safeRouteApi.updateOperator(authToken, id, patch);
         await refreshOperators();
         await fetchAuthStatus(authToken);
         notify({
           tone: 'success',
-          title: 'Operator permissions updated',
+          title: 'Account permissions updated',
         });
         return null;
       } catch (err) {
-        return err instanceof Error ? err.message : 'Failed to update operator';
+        return err instanceof Error ? err.message : 'Failed to update account';
       }
     },
     [authToken, fetchAuthStatus, notify, refreshOperators, requireAuthOrPrompt]
@@ -560,6 +677,7 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const payload = buildScenarioPacket(scenario, simStepRef.current);
       try {
         await safeRouteApi.sendDemoTelemetry(authToken, payload);
+        await syncSnapshotIfPolling();
       } catch (err) {
         notify({
           tone: 'error',
@@ -568,7 +686,7 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
       }
     },
-    [authToken, buildScenarioPacket, notify, requireAuthOrPrompt]
+    [authToken, buildScenarioPacket, notify, requireAuthOrPrompt, syncSnapshotIfPolling]
   );
 
   const startBenchSimulation = useCallback(
@@ -582,7 +700,10 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const sendTick = () => {
         simStepRef.current += 1;
         const payload = buildScenarioPacket(scenario, simStepRef.current);
-        safeRouteApi.sendDemoTelemetry(authToken, payload).catch(() => undefined);
+        safeRouteApi
+          .sendDemoTelemetry(authToken, payload)
+          .then(() => syncSnapshotIfPolling())
+          .catch(() => undefined);
       };
       sendTick();
       simTimerRef.current = window.setInterval(sendTick, 1200);
@@ -592,7 +713,7 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         message: `Streaming simulated "${scenario.replace(/_/g, ' ')}" packets.`,
       });
     },
-    [authToken, buildScenarioPacket, notify, requireAuthOrPrompt]
+    [authToken, buildScenarioPacket, notify, requireAuthOrPrompt, syncSnapshotIfPolling]
   );
 
   useEffect(() => {
@@ -607,6 +728,7 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (!requireAuthOrPrompt()) return;
     try {
       await safeRouteApi.sendSimulatedButton(authToken, 'cancel');
+      await syncSnapshotIfPolling();
       notify({
         tone: 'success',
         title: 'False alert cancelled via push button',
@@ -619,7 +741,7 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         message: err instanceof Error ? err.message : 'Server error',
       });
     }
-  }, [authToken, notify, requireAuthOrPrompt]);
+  }, [authToken, notify, requireAuthOrPrompt, syncSnapshotIfPolling]);
 
   const triggerManualSos = useCallback(
     async (reason?: string, isSimulation?: boolean) => {
@@ -671,6 +793,7 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (!requireAuthOrPrompt()) return;
       try {
         await safeRouteApi.acknowledgeIncident(authToken, id, notes);
+        await syncSnapshotIfPolling();
         notify({
           tone: 'success',
           title: `Incident ${id} acknowledged`,
@@ -683,14 +806,15 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
       }
     },
-    [authToken, notify, requireAuthOrPrompt]
+    [authToken, notify, requireAuthOrPrompt, syncSnapshotIfPolling]
   );
 
   const createContact = useCallback(
     async (contact: Omit<EmergencyContact, 'id'>): Promise<string | null> => {
-      if (!requireAuthOrPrompt()) return 'Sign in required';
+      if (!requireAuthOrPrompt()) return 'Operator sign-in required';
       try {
         await safeRouteApi.createContact(authToken, contact);
+        await syncSnapshotIfPolling();
         notify({
           tone: 'success',
           title: 'Emergency contact added',
@@ -701,14 +825,15 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return err instanceof Error ? err.message : 'Failed to add contact';
       }
     },
-    [authToken, notify, requireAuthOrPrompt]
+    [authToken, notify, requireAuthOrPrompt, syncSnapshotIfPolling]
   );
 
   const updateContact = useCallback(
     async (id: string, patch: Partial<EmergencyContact>): Promise<string | null> => {
-      if (!requireAuthOrPrompt()) return 'Sign in required';
+      if (!requireAuthOrPrompt()) return 'Operator sign-in required';
       try {
         await safeRouteApi.updateContact(authToken, id, patch);
+        await syncSnapshotIfPolling();
         notify({
           tone: 'success',
           title: 'Contact updated',
@@ -718,7 +843,7 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return err instanceof Error ? err.message : 'Failed to update contact';
       }
     },
-    [authToken, notify, requireAuthOrPrompt]
+    [authToken, notify, requireAuthOrPrompt, syncSnapshotIfPolling]
   );
 
   const deleteContact = useCallback(
@@ -726,6 +851,7 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (!requireAuthOrPrompt()) return;
       try {
         await safeRouteApi.deleteContact(authToken, id);
+        await syncSnapshotIfPolling();
         notify({
           tone: 'info',
           title: 'Emergency contact removed',
@@ -738,14 +864,15 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
       }
     },
-    [authToken, notify, requireAuthOrPrompt]
+    [authToken, notify, requireAuthOrPrompt, syncSnapshotIfPolling]
   );
 
   const updateThresholds = useCallback(
     async (thresholds: DetectionThresholds): Promise<string | null> => {
-      if (!requireAuthOrPrompt()) return 'Sign in required';
+      if (!requireAuthOrPrompt()) return 'Operator sign-in required';
       try {
         await safeRouteApi.updateThresholds(authToken, thresholds);
+        await syncSnapshotIfPolling();
         notify({
           tone: 'success',
           title: 'Detection thresholds saved',
@@ -755,16 +882,17 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return err instanceof Error ? err.message : 'Failed to save thresholds';
       }
     },
-    [authToken, notify, requireAuthOrPrompt]
+    [authToken, notify, requireAuthOrPrompt, syncSnapshotIfPolling]
   );
 
   const updateSettings = useCallback(
     async (
       settings: SystemSettings & { vehicleLabel?: string; vehiclePlate?: string }
     ): Promise<string | null> => {
-      if (!requireAuthOrPrompt()) return 'Sign in required';
+      if (!requireAuthOrPrompt()) return 'Operator sign-in required';
       try {
         await safeRouteApi.updateSettings(authToken, settings);
+        await syncSnapshotIfPolling();
         notify({
           tone: 'success',
           title: 'System settings saved',
@@ -774,16 +902,17 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return err instanceof Error ? err.message : 'Failed to save settings';
       }
     },
-    [authToken, notify, requireAuthOrPrompt]
+    [authToken, notify, requireAuthOrPrompt, syncSnapshotIfPolling]
   );
 
   const rotateDeviceKey = useCallback(async (): Promise<{
     apiKey?: string;
     error?: string;
   }> => {
-    if (!requireAuthOrPrompt()) return { error: 'Sign in required' };
+    if (!requireAuthOrPrompt()) return { error: 'Operator sign-in required' };
     try {
       const data = await safeRouteApi.rotateDeviceKey(authToken);
+      await syncSnapshotIfPolling();
       notify({
         tone: 'success',
         title: 'ESP32 device key rotated',
@@ -793,7 +922,7 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     } catch (err) {
       return { error: err instanceof Error ? err.message : 'Failed to rotate device key' };
     }
-  }, [authToken, notify, requireAuthOrPrompt]);
+  }, [authToken, notify, requireAuthOrPrompt, syncSnapshotIfPolling]);
 
   return (
     <SafeRouteContext.Provider
@@ -822,8 +951,10 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         enterObserverMode,
         exitToLanding,
         refreshAuthStatus,
+        registerAccount,
         setupOperator,
         loginOperator,
+        authorizeAsOperator,
         logoutOperator,
         refreshOperators,
         addOperator,

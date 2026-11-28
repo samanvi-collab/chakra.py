@@ -128,13 +128,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-medium text-slate-200 truncate">
                 {authStatus?.authenticated
-                  ? authStatus.operatorName || 'Operator'
+                  ? authStatus.operatorName || 'Signed In'
                   : 'Observer Mode'}
               </span>
               {authStatus?.authenticated && (
                 <span
                   className={`text-[10px] font-mono uppercase ${
-                    authStatus.role === 'admin' ? 'text-sky-400' : 'text-emerald-400'
+                    authStatus.role === 'operator' ? 'text-sky-400' : 'text-amber-400'
                   }`}
                 >
                   {authStatus.role}

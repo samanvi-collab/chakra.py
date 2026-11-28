@@ -20,43 +20,63 @@ export const LandingPage: React.FC = () => {
   const {
     authStatus,
     snapshot,
+    registerAccount,
     setupOperator,
     loginOperator,
     enterObserverMode,
   } = useSafeRoute();
 
+  const needsSetup = authStatus?.needsSetup ?? false;
+  const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [passcode, setPasscode] = useState('');
-  const [showPasscode, setShowPasscode] = useState(false);
+  const [password, setPassword] = useState('');
+  const [operatorCode, setOperatorCode] = useState('');
+  const [showOperatorCode, setShowOperatorCode] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const needsSetup = authStatus?.needsSetup ?? false;
+  const isSetupAction = needsSetup && authTab === 'login';
+  const showNameField = authTab === 'register' || isSetupAction;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setSuccessMsg(null);
 
-    if (needsSetup && name.trim().length < 2) {
-      setError('Operator name must be at least 2 characters.');
+    if (showNameField && name.trim().length < 2) {
+      setError('Full name must be at least 2 characters.');
       return;
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setError('Please enter a valid operator email address.');
+      setError('Please enter a valid email address.');
       return;
     }
-    if (passcode.length < 4) {
-      setError('Passcode must be at least 4 characters.');
+    if (authTab === 'login' && !isSetupAction && password.length < 4) {
+      setError('Password must be at least 4 characters.');
+      return;
+    }
+    if ((authTab === 'register' || isSetupAction) && password.length < 6) {
+      setError('Password must be at least 6 characters.');
       return;
     }
 
     setSubmitting(true);
-    const err = needsSetup
-      ? await setupOperator(name.trim(), email.trim(), passcode)
-      : await loginOperator(email.trim(), passcode);
+    let err: string | null = null;
+    if (isSetupAction) {
+      err = await setupOperator(name.trim(), email.trim(), password);
+    } else if (authTab === 'register') {
+      err = await registerAccount(
+        name.trim(),
+        email.trim(),
+        password,
+        showOperatorCode ? operatorCode.trim() : undefined
+      );
+    } else {
+      err = await loginOperator(email.trim(), password);
+    }
     setSubmitting(false);
     if (err) {
       setError(err);
@@ -167,38 +187,78 @@ export const LandingPage: React.FC = () => {
               <div>
                 <div className="text-xs text-slate-400">Alert Protocol</div>
                 <div className="mt-1 text-sm font-semibold font-mono text-slate-200">
-                  {snapshot?.thresholds.countdownSeconds ?? 10}s Cancel Window
+                  {snapshot?.thresholds.countdownSeconds ?? 15}s Cancel Window
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Operator Access / Sign-In Card */}
+          {/* Account Access / Sign-In & Registration Card */}
           <div className="lg:col-span-5 flex flex-col">
             <div className="flex-1 bg-[#0C1322] border border-slate-800 rounded-xl p-6 sm:p-7 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
                   <div>
                     <h2 className="text-lg font-semibold text-white">
-                      {needsSetup ? 'Initialize Operator Access' : 'Operator Console Sign In'}
+                      {isSetupAction
+                        ? 'Initialize Primary Operator'
+                        : authTab === 'register'
+                        ? 'Create SafeRoute Account'
+                        : 'SafeRoute Console Sign In'}
                     </h2>
                     <p className="text-xs text-slate-400 mt-1">
-                      {needsSetup
-                        ? 'Create an operator passcode to enable SOS dispatch, thresholds, and bench testing.'
-                        : 'Sign in with your operator credentials to control alerts and hardware settings.'}
+                      {isSetupAction
+                        ? 'Create the first Operator account to enable SOS dispatch and hardware settings.'
+                        : authTab === 'register'
+                        ? 'Register with any valid email for User viewing access, or authorize as an Operator.'
+                        : 'Sign in with your registered User or Operator credentials.'}
                     </p>
                   </div>
                   <Lock className="w-5 h-5 text-sky-400 shrink-0" />
                 </div>
 
-                <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4">
-                  {needsSetup && (
+                {/* Sign In / Register Switcher */}
+                <div className="mt-4 grid grid-cols-2 gap-1.5 p-1 bg-[#070B15] border border-slate-800 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthTab('login');
+                      setError(null);
+                      setSuccessMsg(null);
+                    }}
+                    className={`py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                      authTab === 'login'
+                        ? 'bg-sky-500 text-slate-950'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {needsSetup ? 'Initialize Operator' : 'Sign In'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthTab('register');
+                      setError(null);
+                      setSuccessMsg(null);
+                    }}
+                    className={`py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                      authTab === 'register'
+                        ? 'bg-sky-500 text-slate-950'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Register
+                  </button>
+                </div>
+
+                <form onSubmit={handleSubmit} noValidate className="mt-4 space-y-3.5">
+                  {showNameField && (
                     <div>
                       <label
                         htmlFor="op-name"
                         className="block text-xs font-medium text-slate-300 mb-1.5"
                       >
-                        Administrator Name
+                        Full Name
                       </label>
                       <input
                         id="op-name"
@@ -208,7 +268,7 @@ export const LandingPage: React.FC = () => {
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         className="w-full px-3.5 py-2.5 bg-[#060A13] border border-slate-700/80 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
-                        placeholder="Lead Safety Engineer"
+                        placeholder="e.g. Priya Nair"
                       />
                     </div>
                   )}
@@ -218,7 +278,7 @@ export const LandingPage: React.FC = () => {
                       htmlFor="op-email"
                       className="block text-xs font-medium text-slate-300 mb-1.5"
                     >
-                      Authorized Operator Email
+                      Email Address
                     </label>
                     <input
                       id="op-email"
@@ -228,7 +288,7 @@ export const LandingPage: React.FC = () => {
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       className="w-full px-3.5 py-2.5 bg-[#060A13] border border-slate-700/80 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
-                      placeholder="operator@example.com"
+                      placeholder="name@example.com"
                     />
                   </div>
 
@@ -237,30 +297,53 @@ export const LandingPage: React.FC = () => {
                       htmlFor="op-passcode"
                       className="block text-xs font-medium text-slate-300 mb-1.5"
                     >
-                      {needsSetup ? 'Create Access Passcode (min. 4 chars)' : 'Access Passcode'}
+                      {showNameField ? 'Password (min. 6 chars)' : 'Password'}
                     </label>
                     <div className="relative">
                       <input
                         id="op-passcode"
-                        type={showPasscode ? 'text' : 'password'}
+                        type={showPassword ? 'text' : 'password'}
                         required
-                        minLength={4}
-                        autoComplete={needsSetup ? 'new-password' : 'current-password'}
-                        value={passcode}
-                        onChange={(e) => setPasscode(e.target.value)}
+                        minLength={showNameField ? 6 : 4}
+                        autoComplete={showNameField ? 'new-password' : 'current-password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
                         className="w-full pl-3.5 pr-10 py-2.5 bg-[#060A13] border border-slate-700/80 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
                         placeholder="••••••••"
                       />
                       <button
                         type="button"
-                        onClick={() => setShowPasscode((prev) => !prev)}
-                        aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
                         className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200"
                       >
-                        {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
                     </div>
                   </div>
+
+                  {authTab === 'register' && (
+                    <div className="space-y-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setShowOperatorCode((prev) => !prev)}
+                        className="text-[11px] font-medium text-sky-400 hover:text-sky-300"
+                      >
+                        {showOperatorCode
+                          ? 'Hide Operator Authorization Code'
+                          : 'Have an Operator Authorization Code? (Optional)'}
+                      </button>
+                      {showOperatorCode && (
+                        <input
+                          type="password"
+                          value={operatorCode}
+                          onChange={(e) => setOperatorCode(e.target.value)}
+                          placeholder="Leave blank for standard User access"
+                          className="w-full px-3.5 py-2 bg-[#060A13] border border-slate-700/80 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
+                        />
+                      )}
+                    </div>
+                  )}
 
                   {error && (
                     <div
@@ -290,18 +373,20 @@ export const LandingPage: React.FC = () => {
                     {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
                     <span>
                       {submitting
-                        ? 'Authenticating...'
-                        : needsSetup
+                        ? 'Please wait...'
+                        : isSetupAction
                         ? 'Claim Operator Console'
+                        : authTab === 'register'
+                        ? 'Create Account'
                         : 'Sign In to SafeRoute'}
                     </span>
                     {!submitting && <ArrowRight className="w-4 h-4" />}
                   </button>
 
                   <p className="text-[11px] text-slate-500 leading-relaxed">
-                    {authStatus?.envPasscodeConfigured
-                      ? 'Protected by environment passcode and registered operator credentials.'
-                      : 'Local Development / Demo Auth: Individual scrypt-hashed operator accounts stored server-side.'}
+                    {authTab === 'register'
+                      ? 'New registrations start with User (view-only) permissions unless an Operator Authorization Code is verified.'
+                      : 'Passwords are salted and hashed server-side via scrypt.'}
                   </p>
                 </form>
               </div>

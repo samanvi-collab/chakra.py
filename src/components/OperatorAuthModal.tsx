@@ -5,11 +5,15 @@ import {
   Eye,
   EyeOff,
   Info,
+  KeyRound,
   Loader2,
   Lock,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { useSafeRoute } from '../context/SafeRouteContext';
+
+type AuthTabMode = 'login' | 'register' | 'setup';
 
 export const OperatorAuthModal: React.FC = () => {
   const {
@@ -17,14 +21,19 @@ export const OperatorAuthModal: React.FC = () => {
     setAuthModalOpen,
     authStatus,
     refreshAuthStatus,
+    registerAccount,
     setupOperator,
     loginOperator,
   } = useSafeRoute();
 
+  const needsSetup = authStatus?.needsSetup ?? false;
+  const [mode, setMode] = useState<AuthTabMode>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [passcode, setPasscode] = useState('');
-  const [showPasscode, setShowPasscode] = useState(false);
+  const [password, setPassword] = useState('');
+  const [operatorCode, setOperatorCode] = useState('');
+  const [showOperatorCode, setShowOperatorCode] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -33,26 +42,31 @@ export const OperatorAuthModal: React.FC = () => {
     if (authModalOpen) {
       setError(null);
       setSuccessMsg(null);
-      setPasscode('');
+      setPassword('');
+      setOperatorCode('');
+      setShowOperatorCode(false);
+      setMode(authStatus?.needsSetup ? 'setup' : 'login');
       refreshAuthStatus();
     }
-  }, [authModalOpen, refreshAuthStatus]);
+  }, [authModalOpen, authStatus?.needsSetup, refreshAuthStatus]);
 
   if (!authModalOpen) return null;
 
-  const needsSetup = authStatus?.needsSetup ?? false;
-  const isEnvGuarded = authStatus?.envPasscodeConfigured ?? false;
+  const isEnvGuarded = authStatus?.envOperatorSecretConfigured ?? false;
 
   const validateInputs = (): string | null => {
     const trimmedEmail = email.trim();
-    if (needsSetup && name.trim().length < 2) {
-      return 'Operator name must be at least 2 characters.';
+    if ((mode === 'register' || mode === 'setup') && name.trim().length < 2) {
+      return 'Full name must be at least 2 characters.';
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      return 'Please enter a valid authorized operator email address.';
+      return 'Please enter a valid email address.';
     }
-    if (passcode.length < 4) {
-      return 'Passcode must be at least 4 characters.';
+    if (mode === 'login' && password.length < 4) {
+      return 'Password must be at least 4 characters.';
+    }
+    if ((mode === 'register' || mode === 'setup') && password.length < 6) {
+      return 'Password must be at least 6 characters.';
     }
     return null;
   };
@@ -69,9 +83,19 @@ export const OperatorAuthModal: React.FC = () => {
     }
 
     setBusy(true);
-    const err = needsSetup
-      ? await setupOperator(name.trim(), email.trim(), passcode)
-      : await loginOperator(email.trim(), passcode);
+    let err: string | null = null;
+    if (mode === 'setup') {
+      err = await setupOperator(name.trim(), email.trim(), password);
+    } else if (mode === 'register') {
+      err = await registerAccount(
+        name.trim(),
+        email.trim(),
+        password,
+        showOperatorCode ? operatorCode.trim() : undefined
+      );
+    } else {
+      err = await loginOperator(email.trim(), password);
+    }
     setBusy(false);
 
     if (err) {
@@ -80,9 +104,11 @@ export const OperatorAuthModal: React.FC = () => {
     }
 
     setSuccessMsg(
-      needsSetup
-        ? 'Administrator account initialized and signed in.'
-        : 'Authentication verified. Operator session is now active.'
+      mode === 'setup'
+        ? 'Primary Operator account initialized and signed in.'
+        : mode === 'register'
+        ? 'Account created and signed in.'
+        : 'Authentication verified. Session is now active.'
     );
     window.setTimeout(() => {
       setSuccessMsg(null);
@@ -95,9 +121,17 @@ export const OperatorAuthModal: React.FC = () => {
       <div className="w-full max-w-md bg-[#0C1322] border border-slate-700/80 rounded-xl overflow-hidden shadow-2xl">
         <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Lock className="w-4 h-4 text-sky-400" />
+            {mode === 'register' ? (
+              <UserPlus className="w-4 h-4 text-sky-400" />
+            ) : (
+              <Lock className="w-4 h-4 text-sky-400" />
+            )}
             <h2 className="text-base font-semibold text-white">
-              {needsSetup ? 'Initialize Primary Administrator' : 'Operator Sign In'}
+              {mode === 'setup'
+                ? 'Initialize Primary Operator'
+                : mode === 'register'
+                ? 'Create SafeRoute Account'
+                : 'Sign In to SafeRoute'}
             </h2>
           </div>
           <button
@@ -110,29 +144,65 @@ export const OperatorAuthModal: React.FC = () => {
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} noValidate className="p-6 space-y-4">
+        {/* Mode Switcher Tabs */}
+        <div className="px-6 pt-4">
+          <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#070B15] border border-slate-800 rounded-lg">
+            <button
+              type="button"
+              onClick={() => {
+                setMode(needsSetup ? 'setup' : 'login');
+                setError(null);
+              }}
+              className={`py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                mode === 'login' || mode === 'setup'
+                  ? 'bg-sky-500 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {needsSetup ? 'Initialize Operator' : 'Sign In'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('register');
+                setError(null);
+              }}
+              className={`py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                mode === 'register'
+                  ? 'bg-sky-500 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Register Account
+            </button>
+          </div>
+        </div>
+
+        <form onSubmit={handleSubmit} noValidate className="p-6 pt-4 space-y-4">
           <p className="text-xs text-slate-400 leading-relaxed">
-            {needsSetup
-              ? 'Create the primary Administrator account to unlock emergency dispatch, operator access control, and hardware settings.'
-              : 'Sign in with an authorized operator email and passcode to unlock emergency actions and restricted settings.'}
+            {mode === 'setup'
+              ? 'No Operator exists yet. Create the primary Operator account to manage emergency alerts and hardware settings.'
+              : mode === 'register'
+              ? 'Register with any valid email address. New accounts start as standard Users (view-only) unless authorized as an Operator.'
+              : 'Sign in with your registered email and password.'}
           </p>
 
           <div className="p-2.5 rounded-lg bg-[#070B15] border border-slate-800 text-[11px] text-slate-400 flex items-start gap-2">
             <Info className="w-3.5 h-3.5 text-sky-400 mt-0.5 shrink-0" />
             <span>
               {isEnvGuarded
-                ? 'Environment passcode guard is active. Registered operator accounts and allowlisted admins are verified server-side.'
-                : 'Local Dev/Demo Auth Mode: Operator passcodes are salted and hashed server-side via scrypt. Configure external SSO or environment secrets before production deployment.'}
+                ? 'Server operator authorization guard is active. Passwords are salted and hashed via scrypt.'
+                : 'Passwords are salted and hashed server-side via scrypt. New registrations receive standard User access by default.'}
             </span>
           </div>
 
-          {needsSetup && (
+          {(mode === 'register' || mode === 'setup') && (
             <div>
               <label
                 htmlFor="modal-op-name"
                 className="block text-xs font-medium text-slate-300 mb-1"
               >
-                Administrator Full Name
+                Full Name
               </label>
               <input
                 id="modal-op-name"
@@ -152,7 +222,7 @@ export const OperatorAuthModal: React.FC = () => {
               htmlFor="modal-op-email"
               className="block text-xs font-medium text-slate-300 mb-1"
             >
-              Authorized Operator Email
+              Email Address
             </label>
             <input
               id="modal-op-email"
@@ -161,7 +231,7 @@ export const OperatorAuthModal: React.FC = () => {
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="operator@example.com"
+              placeholder="name@example.com"
               className="w-full px-3 py-2 bg-[#060A13] border border-slate-700 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
             />
           </div>
@@ -171,30 +241,56 @@ export const OperatorAuthModal: React.FC = () => {
               htmlFor="modal-op-passcode"
               className="block text-xs font-medium text-slate-300 mb-1"
             >
-              Access Passcode
+              Password
             </label>
             <div className="relative">
               <input
                 id="modal-op-passcode"
-                type={showPasscode ? 'text' : 'password'}
+                type={showPassword ? 'text' : 'password'}
                 required
-                minLength={4}
-                autoComplete={needsSetup ? 'new-password' : 'current-password'}
-                value={passcode}
-                onChange={(e) => setPasscode(e.target.value)}
-                placeholder="Minimum 4 characters"
+                minLength={mode === 'login' ? 4 : 6}
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={mode === 'login' ? 'Enter password' : 'Minimum 6 characters'}
                 className="w-full pl-3 pr-10 py-2 bg-[#060A13] border border-slate-700 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
               />
               <button
                 type="button"
-                onClick={() => setShowPasscode((prev) => !prev)}
-                aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200"
               >
-                {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
           </div>
+
+          {mode === 'register' && (
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => setShowOperatorCode((prev) => !prev)}
+                className="text-[11px] font-medium text-sky-400 hover:text-sky-300 inline-flex items-center gap-1"
+              >
+                <KeyRound className="w-3 h-3" />
+                <span>
+                  {showOperatorCode
+                    ? 'Hide Operator Authorization Code'
+                    : 'Have an Operator Authorization Code? (Optional)'}
+                </span>
+              </button>
+              {showOperatorCode && (
+                <input
+                  type="password"
+                  value={operatorCode}
+                  onChange={(e) => setOperatorCode(e.target.value)}
+                  placeholder="Leave blank for standard User access"
+                  className="w-full px-3 py-2 bg-[#060A13] border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-400"
+                />
+              )}
+            </div>
+          )}
 
           {error && (
             <div
@@ -224,9 +320,11 @@ export const OperatorAuthModal: React.FC = () => {
             {busy && <Loader2 className="w-4 h-4 animate-spin" />}
             <span>
               {busy
-                ? 'Authenticating...'
-                : needsSetup
-                ? 'Initialize Administrator Session'
+                ? 'Please wait...'
+                : mode === 'setup'
+                ? 'Initialize Operator Console'
+                : mode === 'register'
+                ? 'Create Account'
                 : 'Sign In'}
             </span>
           </button>

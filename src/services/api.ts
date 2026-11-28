@@ -10,8 +10,10 @@ import type {
 
 export const API_ENDPOINTS = {
   authStatus: '/api/auth/status',
+  authRegister: '/api/auth/register',
   authSetup: '/api/auth/setup',
   authLogin: '/api/auth/login',
+  authAuthorizeOperator: '/api/auth/authorize-operator',
   authLogout: '/api/auth/logout',
   operators: '/api/operators',
   state: '/api/state',
@@ -97,6 +99,14 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return parseJsonResponse<T>(res);
 }
 
+export interface AuthSessionResponse {
+  token: string;
+  operatorEmail: string;
+  operatorName: string;
+  role: OperatorRole;
+  authMode: 'SELF_REGISTRATION' | 'ENV_OPERATOR_GUARDED';
+}
+
 export const safeRouteApi = {
   async getAuthStatus(token: string | null): Promise<AuthStatus> {
     return requestJson<AuthStatus>(API_ENDPOINTS.authStatus, {
@@ -104,31 +114,45 @@ export const safeRouteApi = {
     });
   },
 
-  async setupOperator(name: string, email: string, passcode: string) {
-    return requestJson<{
-      token: string;
-      operatorEmail: string;
-      operatorName: string;
-      role: OperatorRole;
-      authMode: 'LOCAL_DEV_DEMO' | 'ENV_PASSCODE_GUARDED';
-    }>(API_ENDPOINTS.authSetup, {
+  async registerAccount(
+    name: string,
+    email: string,
+    password: string,
+    operatorCode?: string
+  ): Promise<AuthSessionResponse> {
+    return requestJson<AuthSessionResponse>(API_ENDPOINTS.authRegister, {
       method: 'POST',
       headers: buildHeaders(null),
-      body: JSON.stringify({ name, email, passcode }),
+      body: JSON.stringify({
+        name,
+        email,
+        password,
+        operatorCode: operatorCode?.trim() || undefined,
+      }),
     });
   },
 
-  async loginOperator(email: string, passcode: string) {
-    return requestJson<{
-      token: string;
-      operatorEmail: string;
-      operatorName: string;
-      role: OperatorRole;
-      authMode: 'LOCAL_DEV_DEMO' | 'ENV_PASSCODE_GUARDED';
-    }>(API_ENDPOINTS.authLogin, {
+  async setupOperator(name: string, email: string, password: string): Promise<AuthSessionResponse> {
+    return requestJson<AuthSessionResponse>(API_ENDPOINTS.authSetup, {
       method: 'POST',
       headers: buildHeaders(null),
-      body: JSON.stringify({ email, passcode }),
+      body: JSON.stringify({ name, email, password }),
+    });
+  },
+
+  async loginOperator(email: string, password: string): Promise<AuthSessionResponse> {
+    return requestJson<AuthSessionResponse>(API_ENDPOINTS.authLogin, {
+      method: 'POST',
+      headers: buildHeaders(null),
+      body: JSON.stringify({ email, password }),
+    });
+  },
+
+  async authorizeAsOperator(token: string, operatorCode: string): Promise<AuthSessionResponse> {
+    return requestJson<AuthSessionResponse>(API_ENDPOINTS.authAuthorizeOperator, {
+      method: 'POST',
+      headers: buildHeaders(token),
+      body: JSON.stringify({ operatorCode }),
     });
   },
 
@@ -147,7 +171,7 @@ export const safeRouteApi = {
 
   async createOperator(
     token: string | null,
-    payload: { name: string; email: string; passcode: string; role: 'admin' | 'operator' }
+    payload: { name: string; email: string; passcode: string; role: 'operator' | 'user' }
   ) {
     return requestJson<{ operator: OperatorSummary }>(API_ENDPOINTS.operators, {
       method: 'POST',
@@ -159,7 +183,7 @@ export const safeRouteApi = {
   async updateOperator(
     token: string | null,
     id: string,
-    patch: { name?: string; role?: 'admin' | 'operator'; active?: boolean; passcode?: string }
+    patch: { name?: string; role?: 'operator' | 'user'; active?: boolean; passcode?: string }
   ) {
     return requestJson<{ operator: OperatorSummary }>(
       `${API_ENDPOINTS.operators}/${encodeURIComponent(id)}`,
