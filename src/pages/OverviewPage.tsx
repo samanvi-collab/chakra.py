@@ -47,6 +47,7 @@ export const OverviewPage: React.FC = () => {
     demoModeActive,
     activeDataSource,
     alertState,
+    workflowStatus,
     gpsAvailable,
     currentTelemetry,
     device,
@@ -63,17 +64,28 @@ export const OverviewPage: React.FC = () => {
 
   const connText =
     hardwareConnectionLabel === 'DEVICE_ONLINE'
-      ? 'DEVICE ONLINE'
+      ? 'CONNECTED'
       : hardwareConnectionLabel === 'DEVICE_OFFLINE'
-      ? 'DEVICE OFFLINE'
+      ? 'DISCONNECTED'
       : 'WAITING FOR DATA';
 
   const connSub =
     hardwareConnectionLabel === 'DEVICE_ONLINE'
-      ? `Last ESP32 packet ${lastHardwareTelemetryAt ? new Date(lastHardwareTelemetryAt).toLocaleTimeString() : 'just now'}`
+      ? `USB Bridge packet ${lastHardwareTelemetryAt ? new Date(lastHardwareTelemetryAt).toLocaleTimeString() : 'just now'}`
       : hardwareConnectionLabel === 'DEVICE_OFFLINE'
-      ? `ESP32 timed out (${lastHardwareTelemetryAt ? new Date(lastHardwareTelemetryAt).toLocaleTimeString() : 'offline'})`
-      : 'Awaiting first ESP32 packet';
+      ? `Arduino UNO / Bridge timed out (${lastHardwareTelemetryAt ? new Date(lastHardwareTelemetryAt).toLocaleTimeString() : 'offline'})`
+      : 'No Live Hardware Data — awaiting Arduino UNO USB Serial';
+
+  const WORKFLOW_LABELS: Record<string, string> = {
+    NORMAL: 'Normal',
+    ROAD_DISTURBANCE: 'Road Disturbance',
+    SUSPICIOUS_MOVEMENT: 'Suspicious Movement',
+    POSSIBLE_ACCIDENT: 'Possible Accident',
+    WARNING_COUNTDOWN: 'Warning Countdown',
+    ACCIDENT_CONFIRMED: 'Accident Confirmed',
+    WARNING_CANCELLED: 'Warning Cancelled',
+    MANUAL_SOS: 'Manual SOS',
+  };
 
   return (
     <div className="space-y-6">
@@ -101,7 +113,7 @@ export const OverviewPage: React.FC = () => {
             <FlaskConical className="w-4 h-4 text-amber-400 shrink-0" />
             <span>
               <strong>DEMONSTRATION MODE ACTIVE:</strong> Displayed sensor readings are simulated
-              test packets and do not indicate physical ESP32 hardware connectivity ({connText}).
+              test packets and do not indicate physical Arduino UNO hardware connectivity ({connText}).
             </span>
           </div>
           <button
@@ -143,7 +155,7 @@ export const OverviewPage: React.FC = () => {
         {/* Live Detection Status */}
         <div className="bg-[#0C1322] border border-slate-800 rounded-xl p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Detection Engine</span>
+            <span>Accident Workflow</span>
             <ShieldAlert className="w-4 h-4 text-sky-400" />
           </div>
           <div
@@ -154,13 +166,15 @@ export const OverviewPage: React.FC = () => {
                 ? 'text-orange-400'
                 : alertState === 'WARNING'
                 ? 'text-amber-400'
+                : workflowStatus === 'WARNING_CANCELLED'
+                ? 'text-sky-400'
                 : 'text-emerald-400'
             }`}
           >
-            {alertState.replace(/_/g, ' ')}
+            {WORKFLOW_LABELS[workflowStatus] ?? alertState.replace(/_/g, ' ')}
           </div>
           <div className="mt-1 text-[11px] text-slate-500">
-            Source: {activeDataSource.replace(/_/g, ' ')}
+            Source: {activeDataSource === 'ARDUINO_HARDWARE' ? 'ARDUINO UNO' : activeDataSource.replace(/_/g, ' ')}
           </div>
         </div>
 
@@ -291,12 +305,12 @@ export const OverviewPage: React.FC = () => {
             </div>
 
             <div className="p-3.5 rounded-lg bg-[#070B15] border border-slate-800/80">
-              <div className="text-[11px] text-slate-400">ESP32 Power &amp; Wi-Fi</div>
-              <div className="mt-1 text-xl font-bold font-mono text-white">
-                {io ? `${io.batteryVoltage.toFixed(2)} V` : '--'}
+              <div className="text-[11px] text-slate-400">Arduino UNO &amp; Python Bridge</div>
+              <div className="mt-1 text-base font-bold font-mono text-white truncate">
+                {io ? `${io.serialPort} · ${io.baudRate} bps` : 'Disconnected'}
               </div>
-              <div className="mt-1 text-[11px] font-mono text-slate-500">
-                {io ? `RSSI ${io.wifiRssiDbm} dBm` : 'Module offline'}
+              <div className="mt-1 text-[11px] font-mono text-slate-500 truncate">
+                {io ? io.bridgeName : 'No Live Hardware Data'}
               </div>
             </div>
 
@@ -310,7 +324,7 @@ export const OverviewPage: React.FC = () => {
                   ? io.pushButtonPressed
                     ? 'Button Pressed'
                     : 'Button Released'
-                  : 'GPIO awaiting ESP32'}
+                  : 'Pins D7/D8 awaiting Arduino UNO'}
               </div>
             </div>
           </div>
@@ -367,7 +381,7 @@ export const OverviewPage: React.FC = () => {
               <div className="py-10 text-center space-y-2">
                 <p className="text-sm text-slate-300 font-medium">No incidents recorded</p>
                 <p className="text-xs text-slate-500 max-w-xs mx-auto">
-                  Real ESP32 impact alerts, warnings, or manual SOS dispatches will appear
+                  Real Arduino UNO impact alerts, warnings, or manual SOS dispatches will appear
                   here with full sensor telemetry.
                 </p>
               </div>
@@ -390,12 +404,12 @@ export const OverviewPage: React.FC = () => {
                         </span>
                         <span
                           className={
-                            inc.dataSource === 'ESP32_HARDWARE'
+                            inc.dataSource === 'ARDUINO_HARDWARE'
                               ? 'text-emerald-400'
                               : 'text-amber-400'
                           }
                         >
-                          [{inc.dataSource === 'ESP32_HARDWARE' ? 'ESP32' : 'DEMO'}]
+                          [{inc.dataSource === 'ARDUINO_HARDWARE' ? 'ARDUINO' : 'DEMO'}]
                         </span>
                         <span className="text-slate-500">
                           {new Date(inc.timestamp).toLocaleTimeString()}

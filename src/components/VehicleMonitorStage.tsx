@@ -12,7 +12,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { useSafeRoute } from '../context/SafeRouteContext';
-import type { AlertState, ConnectionStatus } from '../types/telemetry';
+import type { AlertState, ConnectionStatus, WorkflowStatus } from '../types/telemetry';
 
 interface StateVisualConfig {
   label: string;
@@ -26,16 +26,29 @@ interface StateVisualConfig {
   icon: React.ReactNode;
 }
 
+const WORKFLOW_STATUS_LABELS: Record<WorkflowStatus, string> = {
+  NORMAL: 'Normal',
+  ROAD_DISTURBANCE: 'Road Disturbance',
+  SUSPICIOUS_MOVEMENT: 'Suspicious Movement',
+  POSSIBLE_ACCIDENT: 'Possible Accident',
+  WARNING_COUNTDOWN: 'Warning Countdown',
+  ACCIDENT_CONFIRMED: 'Accident Confirmed',
+  WARNING_CANCELLED: 'Warning Cancelled',
+  MANUAL_SOS: 'Manual SOS',
+};
+
 function getStateConfig(
   alertState: AlertState,
-  connectionStatus: ConnectionStatus
+  connectionStatus: ConnectionStatus,
+  workflowStatus: WorkflowStatus
 ): StateVisualConfig {
   if (connectionStatus === 'DISCONNECTED' && alertState === 'NORMAL') {
     return {
-      label: 'WAITING FOR DATA',
-      headline: 'No ESP32 hardware telemetry stream detected',
+      label:
+        workflowStatus === 'WARNING_CANCELLED' ? 'WARNING CANCELLED' : 'DEVICE DISCONNECTED',
+      headline: 'Arduino UNO Disconnected — No Live Hardware Data',
       description:
-        'Connect your physical ESP32 prototype to /api/hardware/telemetry or open Demonstration Mode to evaluate sensor fusion.',
+        'Connect your Arduino UNO R3 via USB Serial and start the Laptop Python Bridge (saferoute_bridge.py) or open Demo Mode.',
       borderClass: 'border-slate-700/80',
       surfaceClass: 'bg-slate-900/50',
       textClass: 'text-slate-300',
@@ -117,6 +130,7 @@ export const VehicleMonitorStage: React.FC = () => {
   const {
     connectionStatus,
     alertState,
+    workflowStatus,
     latestAnalysis,
     activeCountdown,
     currentTelemetry,
@@ -124,7 +138,7 @@ export const VehicleMonitorStage: React.FC = () => {
     gpsAvailable,
   } = snapshot;
 
-  const cfg = getStateConfig(alertState, connectionStatus);
+  const cfg = getStateConfig(alertState, connectionStatus, workflowStatus);
   const pitch = currentTelemetry?.mpu6050.pitch ?? 0;
   const roll = currentTelemetry?.mpu6050.roll ?? 0;
   const totalG = currentTelemetry?.mpu6050.totalG ?? null;
@@ -147,7 +161,7 @@ export const VehicleMonitorStage: React.FC = () => {
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
               <span className={`text-xs font-bold tracking-wider font-mono ${cfg.textClass}`}>
-                STATE: {cfg.label}
+                WORKFLOW: {WORKFLOW_STATUS_LABELS[workflowStatus].toUpperCase()}
               </span>
               {latestAnalysis && (
                 <>
@@ -171,7 +185,12 @@ export const VehicleMonitorStage: React.FC = () => {
                     : 'text-slate-400'
                 }`}
               >
-                {snapshot.hardwareConnectionLabel.replace(/_/g, ' ')} ({device.id})
+                {snapshot.hardwareConnectionLabel === 'DEVICE_ONLINE'
+                  ? 'CONNECTED'
+                  : snapshot.hardwareConnectionLabel === 'DEVICE_OFFLINE'
+                  ? 'DISCONNECTED'
+                  : 'WAITING FOR DATA'}{' '}
+                ({device.id})
               </span>
               {snapshot.demoModeActive && (
                 <>
@@ -270,7 +289,7 @@ export const VehicleMonitorStage: React.FC = () => {
                 viewBox="0 0 520 260"
                 className="w-full max-w-[500px] h-auto select-none"
                 role="img"
-                aria-label="Vehicle chassis telemetry illustration showing ESP32, MPU6050, SW-420, NEO-6M GPS, buzzer, and push button positions"
+                aria-label="Vehicle chassis telemetry illustration showing Arduino UNO R3, MPU6050, SW-420, NEO-6M GPS, buzzer, and push button positions"
               >
                 <defs>
                   <pattern
@@ -379,11 +398,11 @@ export const VehicleMonitorStage: React.FC = () => {
                     strokeDasharray="3 2"
                   />
 
-                  {/* Node 1: ESP32 Controller (Center Roof/Bay) */}
+                  {/* Node 1: Arduino UNO R3 Controller (Center Roof/Bay) */}
                   <rect
-                    x="240"
+                    x="238"
                     y="118"
-                    width="28"
+                    width="32"
                     height="24"
                     rx="3"
                     fill="#0B1324"
@@ -398,7 +417,7 @@ export const VehicleMonitorStage: React.FC = () => {
                     fontSize="7"
                     fontFamily="JetBrains Mono, monospace"
                   >
-                    ESP32
+                    UNO R3
                   </text>
 
                   {/* Node 2: MPU6050 IMU */}

@@ -30,14 +30,15 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
 
   const hwLabelRaw = snapshot?.hardwareConnectionLabel ?? 'WAITING_FOR_DATA';
   const alertState = snapshot?.alertState ?? 'NORMAL';
+  const workflowStatus = snapshot?.workflowStatus ?? 'NORMAL';
   const demoModeActive = snapshot?.demoModeActive ?? false;
   const gpsAvailable = snapshot?.gpsAvailable ?? false;
 
   const hardwareLabel =
     hwLabelRaw === 'DEVICE_ONLINE'
-      ? 'DEVICE ONLINE'
+      ? 'ARDUINO UNO CONNECTED'
       : hwLabelRaw === 'DEVICE_OFFLINE'
-      ? 'DEVICE OFFLINE'
+      ? 'ARDUINO UNO DISCONNECTED'
       : 'WAITING FOR DATA';
 
   const hardwareColor =
@@ -47,14 +48,18 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
       ? 'text-red-400'
       : 'text-slate-400';
 
-  const alertLabel =
-    alertState === 'EMERGENCY_ALERT_SENT'
-      ? 'EMERGENCY ALERT SENT'
-      : alertState === 'POSSIBLE_ACCIDENT'
-      ? 'POSSIBLE ACCIDENT'
-      : alertState === 'WARNING'
-      ? 'WARNING'
-      : 'NORMAL';
+  const WORKFLOW_LABELS: Record<string, string> = {
+    NORMAL: 'Normal',
+    ROAD_DISTURBANCE: 'Road Disturbance',
+    SUSPICIOUS_MOVEMENT: 'Suspicious Movement',
+    POSSIBLE_ACCIDENT: 'Possible Accident',
+    WARNING_COUNTDOWN: 'Warning Countdown',
+    ACCIDENT_CONFIRMED: 'Accident Confirmed',
+    WARNING_CANCELLED: 'Warning Cancelled',
+    MANUAL_SOS: 'Manual SOS',
+  };
+
+  const alertLabel = WORKFLOW_LABELS[workflowStatus] ?? alertState.replace(/_/g, ' ');
 
   const alertColor =
     alertState === 'EMERGENCY_ALERT_SENT'
@@ -63,6 +68,8 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
       ? 'text-orange-400'
       : alertState === 'WARNING'
       ? 'text-amber-400'
+      : workflowStatus === 'WARNING_CANCELLED'
+      ? 'text-sky-400'
       : 'text-emerald-400';
 
   return (

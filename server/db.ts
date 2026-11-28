@@ -55,7 +55,7 @@ export interface RuntimeSnapshotState {
 export interface TelemetryDbRecord {
   id?: number;
   deviceId: string;
-  source: 'esp32' | 'bench-sim';
+  source: 'arduino' | 'bench-sim';
   recordedAt: string;
   accelX: number;
   accelY: number;
@@ -308,7 +308,7 @@ interface SupabaseUserRow {
 interface SupabaseTelemetryRow {
   id: number;
   device_id: string;
-  source: 'esp32' | 'bench-sim';
+  source: 'arduino' | 'esp32' | 'bench-sim';
   recorded_at: string;
   accel_x: number;
   accel_y: number;
@@ -343,11 +343,15 @@ interface SupabaseConfigRow {
   value: PersistedDatabase;
 }
 
+function normalizeDbSource(raw: string): 'arduino' | 'bench-sim' {
+  return raw === 'bench-sim' ? 'bench-sim' : 'arduino';
+}
+
 function mapTelemetryRow(row: SupabaseTelemetryRow): TelemetryDbRecord {
   return {
     id: row.id,
     deviceId: row.device_id,
-    source: row.source,
+    source: normalizeDbSource(row.source),
     recordedAt: row.recorded_at,
     accelX: row.accel_x,
     accelY: row.accel_y,
@@ -599,7 +603,7 @@ export async function queryLatestTelemetryRecord(
 
 export async function queryTelemetryHistoryRecords(
   limit: number,
-  source?: 'esp32' | 'bench-sim',
+  source?: 'arduino' | 'bench-sim',
   localDb?: PersistedDatabase
 ): Promise<TelemetryDbRecord[]> {
   const safeLimit = Math.min(500, Math.max(1, Math.round(limit)));
@@ -607,11 +611,17 @@ export async function queryTelemetryHistoryRecords(
   if (!isSupabaseConfigured()) {
     if (IS_SERVERLESS) return [];
     const records = localDb?.telemetryRecords ?? [];
-    const filtered = source ? records.filter((r) => r.source === source) : records;
+    const filtered = source
+      ? records.filter((r) => normalizeDbSource(r.source) === source)
+      : records;
     return filtered.slice(0, safeLimit);
   }
 
-  const filterClause = source ? `&source=eq.${encodeURIComponent(source)}` : '';
+  const filterClause = source
+    ? source === 'arduino'
+      ? '&source=in.(arduino,esp32)'
+      : `&source=eq.${encodeURIComponent(source)}`
+    : '';
   const rows = await supabaseRest<SupabaseTelemetryRow[]>(
     `saferoute_telemetry?select=*${filterClause}&order=recorded_at.desc&limit=${safeLimit}`,
     { method: 'GET' }
@@ -675,7 +685,7 @@ export async function clearDemoRecordsInDb(localDb?: PersistedDatabase): Promise
   if (!isSupabaseConfigured()) {
     if (localDb) {
       localDb.telemetryRecords = (localDb.telemetryRecords ?? []).filter(
-        (r) => r.source === 'esp32'
+        (r) => normalizeDbSource(r.source) === 'arduino'
       );
       saveLocalJsonDb(localDb);
     }

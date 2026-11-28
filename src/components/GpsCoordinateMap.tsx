@@ -123,7 +123,7 @@ export const GpsCoordinateMap: React.FC<GpsCoordinateMapProps> = ({
                 : isUsingDemoCoords && anchorLat !== null && anchorLng !== null
                 ? `DEMONSTRATION COORDINATES (NOT LIVE GPS): ${anchorLat.toFixed(6)}°, ${anchorLng.toFixed(6)}°`
                 : hardwareOffline
-                ? 'Module offline — awaiting ESP32 UART stream'
+                ? 'Module offline — awaiting Arduino UNO USB Serial / Python Bridge'
                 : 'Searching for satellite lock (No GPS Fix)'}
             </div>
           </div>

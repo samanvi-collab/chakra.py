@@ -142,11 +142,11 @@ export const LandingPage: React.FC = () => {
           <div className="lg:col-span-7 flex flex-col justify-between gap-8">
             <div className="space-y-5">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 font-mono">
-                <span>ESP32 Telemetry Platform</span>
+                <span>Arduino UNO R3 + USB Serial</span>
+                <span aria-hidden="true">·</span>
+                <span>Laptop Python Bridge</span>
                 <span aria-hidden="true">·</span>
                 <span>MPU6050 + SW-420 + NEO-6M</span>
-                <span aria-hidden="true">·</span>
-                <span>Multi-Sensor Fusion</span>
               </div>
 
               <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-white leading-[1.12] [text-wrap:balance]">
@@ -155,8 +155,9 @@ export const LandingPage: React.FC = () => {
 
               <p className="text-base text-slate-300 leading-relaxed max-w-2xl">
                 SafeRoute unifies real-time inertial motion sensing, high-frequency vibration
-                impact analysis, and satellite GPS coordinates from an onboard ESP32 node into
-                a mission-critical command dashboard with driver false-alert cancellation.
+                impact analysis, and satellite GPS coordinates from an onboard Arduino UNO R3
+                via USB Serial and a Laptop Python Bridge into a mission-critical command
+                dashboard with driver false-alert cancellation.
               </p>
             </div>
 
@@ -166,16 +167,16 @@ export const LandingPage: React.FC = () => {
                 <div className="text-xs text-slate-400">Hardware Link</div>
                 <div className="mt-1 text-sm font-semibold font-mono text-slate-200">
                   {snapshot?.connectionStatus === 'CONNECTED'
-                    ? 'ESP32 Online'
+                    ? 'Arduino UNO Connected'
                     : snapshot?.connectionStatus === 'SIMULATED'
                     ? 'Bench Simulation'
-                    : 'Awaiting ESP32'}
+                    : 'Awaiting Arduino UNO'}
                 </div>
               </div>
               <div>
                 <div className="text-xs text-slate-400">Primary Controller</div>
                 <div className="mt-1 text-sm font-semibold font-mono text-slate-200">
-                  ESP32-WROOM-32D
+                  Arduino UNO R3
                 </div>
               </div>
               <div>
@@ -415,20 +416,23 @@ export const LandingPage: React.FC = () => {
                 Physical Onboard Hardware Architecture
               </h2>
               <p className="mt-2 text-sm text-slate-400">
-                Engineered around an ESP32 microcontroller mounted on the vehicle chassis,
-                combining redundant inertial and shock sensors to prevent false dispatches.
+                Engineered around an Arduino UNO R3 mounted on the vehicle chassis and linked over
+                USB Serial to a Laptop Python Bridge, combining redundant inertial and shock sensors
+                to prevent false dispatches.
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
               <div className="bg-[#0C1322] border border-slate-800 rounded-xl p-5 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-white">ESP32 Controller</span>
+                  <span className="text-sm font-semibold text-white">
+                    Arduino UNO R3 + Python Bridge
+                  </span>
                   <Cpu className="w-4 h-4 text-sky-400" />
                 </div>
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  Dual-core Wi-Fi microcontroller sampling I2C, UART, and GPIO interrupts at
-                  high frequency and streaming signed JSON telemetry to SafeRoute.
+                  ATmega328P controller sampling I2C, SoftwareSerial, and GPIO interrupts at 9600
+                  baud over USB Serial, forwarded securely via HTTPS by the Laptop Python Bridge.
                 </p>
               </div>
 

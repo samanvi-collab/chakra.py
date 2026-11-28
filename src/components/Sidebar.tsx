@@ -51,9 +51,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
   const hwLabelRaw = snapshot?.hardwareConnectionLabel ?? 'WAITING_FOR_DATA';
   const connLabel =
     hwLabelRaw === 'DEVICE_ONLINE'
-      ? 'DEVICE ONLINE'
+      ? 'CONNECTED (USB BRIDGE)'
       : hwLabelRaw === 'DEVICE_OFFLINE'
-      ? 'DEVICE OFFLINE'
+      ? 'DISCONNECTED'
       : 'WAITING FOR DATA';
 
   const connTone =
@@ -112,9 +112,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
       {/* Hardware & Operator Footer */}
       <div className="p-4 border-t border-slate-800/80 space-y-3 shrink-0">
         <div className="bg-[#0C1322] border border-slate-800 rounded-lg p-3 space-y-1">
-          <div className="text-[11px] text-slate-500 font-mono uppercase">Hardware Node</div>
+          <div className="text-[11px] text-slate-500 font-mono uppercase">
+            Arduino UNO · USB Bridge
+          </div>
           <div className="text-xs font-medium text-slate-200 truncate font-mono">
-            {snapshot?.device.id ?? 'SAFEROUTE_001'}
+            {snapshot?.device.name ?? 'SafeRoute Arduino UNO'} ({snapshot?.device.id ?? 'SAFEROUTE_001'})
           </div>
           <div className={`text-xs font-mono font-semibold ${connTone}`}>{connLabel}</div>
           <div className="text-[11px] font-mono text-slate-500">

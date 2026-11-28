@@ -276,7 +276,7 @@ export const SettingsPage: React.FC = () => {
                 className="w-4 h-4 accent-sky-500"
               />
               <span className="text-xs text-slate-300">
-                Activate onboard ESP32 piezo buzzer during Possible Accident countdown
+                Activate onboard Arduino UNO piezo buzzer during Possible Accident countdown
               </span>
             </label>
           </div>

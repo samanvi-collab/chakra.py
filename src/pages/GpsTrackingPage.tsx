@@ -85,14 +85,14 @@ export const GpsTrackingPage: React.FC = () => {
               <span
                 className={`text-xs font-mono font-semibold ${
                   hasLiveGps
-                    ? currentTelemetry?.source === 'esp32'
+                    ? currentTelemetry?.source === 'arduino'
                       ? 'text-emerald-400'
                       : 'text-amber-400'
                     : 'text-slate-400'
                 }`}
               >
                 {hasLiveGps
-                  ? currentTelemetry?.source === 'esp32'
+                  ? currentTelemetry?.source === 'arduino'
                     ? `GPS AVAILABLE (${gps?.fixType.replace('_', ' ')})`
                     : `GPS AVAILABLE (DEMO SIMULATED)`
                   : 'GPS UNAVAILABLE'}

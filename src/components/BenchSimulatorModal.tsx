@@ -123,7 +123,7 @@ export const BenchSimulatorModal: React.FC = () => {
                 </div>
                 <p className="text-xs text-amber-300/90 mt-0.5">
                   All packets generated here are strictly tagged as DEMO SIMULATION and separated
-                  from physical ESP32 hardware status.
+                  from physical Arduino UNO hardware status.
                 </p>
               </div>
             </div>
@@ -319,7 +319,7 @@ export const BenchSimulatorModal: React.FC = () => {
       <ConfirmDialog
         open={confirmClearOpen}
         title="Clear Simulated Demonstration History?"
-        description="This removes simulated demo incidents, notification previews, and demo telemetry waveforms. Any real ESP32 hardware records remain preserved."
+        description="This removes simulated demo incidents, notification previews, and demo telemetry waveforms. Any real Arduino UNO hardware records remain preserved."
         confirmLabel="Clear Demo Records"
         danger
         onCancel={() => setConfirmClearOpen(false)}

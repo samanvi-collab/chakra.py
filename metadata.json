@@ -1,6 +1,6 @@
 {
   "name": "SafeRoute",
-  "description": "Smart accident detection and emergency alert IoT platform using ESP32, MPU6050, SW-420 vibration sensing, and NEO-6M GPS telemetry.",
+  "description": "Smart accident detection and emergency alert IoT platform using Arduino UNO R3, USB Serial Python Bridge, MPU6050, SW-420 vibration sensing, and NEO-6M GPS telemetry.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

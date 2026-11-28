@@ -29,7 +29,17 @@ export type HardwareConnectionLabel =
   | 'DEVICE_OFFLINE'
   | 'WAITING_FOR_DATA';
 
-export type DataSourceKind = 'ESP32_HARDWARE' | 'DEMO_SIMULATION' | 'NONE';
+export type WorkflowStatus =
+  | 'NORMAL'
+  | 'ROAD_DISTURBANCE'
+  | 'SUSPICIOUS_MOVEMENT'
+  | 'POSSIBLE_ACCIDENT'
+  | 'WARNING_COUNTDOWN'
+  | 'ACCIDENT_CONFIRMED'
+  | 'WARNING_CANCELLED'
+  | 'MANUAL_SOS';
+
+export type DataSourceKind = 'ARDUINO_HARDWARE' | 'DEMO_SIMULATION' | 'NONE';
 
 export type HardwareModuleStatus = 'ONLINE' | 'STANDBY' | 'OFFLINE' | 'FAULT';
 
@@ -69,15 +79,16 @@ export interface Neo6mReading {
 export interface IoPeripheralState {
   buzzerActive: boolean;
   pushButtonPressed: boolean;
-  batteryVoltage: number;
-  wifiRssiDbm: number;
+  serialPort: string;
+  baudRate: number;
+  bridgeName: string;
   uptimeSeconds: number;
 }
 
 export interface SensorPacket {
   deviceId: string;
   timestamp: string;
-  source: 'esp32' | 'bench-sim';
+  source: 'arduino' | 'bench-sim';
   deviceStatus: string;
   eventType: string;
   mpu6050: Mpu6050Reading;
@@ -112,7 +123,7 @@ export interface ClassificationAnalysis {
 
 export interface TelemetryHistoryPoint {
   timestamp: string;
-  source: 'esp32' | 'bench-sim';
+  source: 'arduino' | 'bench-sim';
   totalG: number;
   ax: number;
   ay: number;
@@ -132,7 +143,7 @@ export interface GpsBreadcrumb {
   speedKmh: number;
   timestamp: string;
   alertState: AlertState;
-  source: 'esp32' | 'bench-sim';
+  source: 'arduino' | 'bench-sim';
 }
 
 export interface HardwareComponentHealth {
@@ -149,6 +160,9 @@ export interface HardwareComponentHealth {
 export interface DeviceInfo {
   id: string;
   name: string;
+  controller: string;
+  connectionType: string;
+  communicationBridge: string;
   vehicleLabel: string;
   vehiclePlate: string;
   firmwareVersion: string;
@@ -333,7 +347,9 @@ export interface AppStateSnapshot {
   activeDataSource: DataSourceKind;
   lastTelemetryAt: string | null;
   lastHardwareTelemetryAt: string | null;
+  lastCancelledAt: string | null;
   alertState: AlertState;
+  workflowStatus: WorkflowStatus;
   latestAnalysis: ClassificationAnalysis | null;
   activeCountdown: ActiveCountdown | null;
   gpsAvailable: boolean;

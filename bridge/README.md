@@ -1,0 +1,45 @@
+# SafeRoute Laptop Python Bridge (Arduino UNO R3 → USB Serial → HTTPS)
+
+Arduino UNO R3 does not have built-in Wi-Fi, so this Python bridge runs on the connected laptop to read JSON packets from the Arduino UNO over USB Serial (`9600` baud) and forward them securely to the SafeRoute backend over HTTPS.
+
+## 1. Install Dependencies
+
+```bash
+cd bridge
+pip install -r requirements.txt
+```
+
+## 2. Configure Credentials
+
+Set your SafeRoute device key (copied from **Device Management** in the SafeRoute dashboard or matching `SAFEROUTE_DEVICE_KEY` on Vercel):
+
+```bash
+# macOS / Linux
+export SAFEROUTE_DEVICE_KEY="your_device_key_here"
+
+# Windows PowerShell
+$env:SAFEROUTE_DEVICE_KEY="your_device_key_here"
+```
+
+## 3. Run the Bridge
+
+```bash
+# Auto-detect Arduino UNO USB serial port at 9600 baud
+python saferoute_bridge.py
+
+# Or specify serial port explicitly:
+# Windows:
+python saferoute_bridge.py --port COM3 --baud 9600
+# Linux:
+python saferoute_bridge.py --port /dev/ttyACM0 --baud 9600
+# macOS:
+python saferoute_bridge.py --port /dev/cu.usbmodem1101 --baud 9600
+```
+
+## Optional CLI Flags
+
+- `--url` (default: `https://chakra-py-qsxj.vercel.app`)
+- `--port` (auto-detects if omitted; env `SAFEROUTE_SERIAL_PORT`)
+- `--baud` (default: `9600`; env `SAFEROUTE_BAUD_RATE`)
+- `--device-key` (env `SAFEROUTE_DEVICE_KEY`)
+- `--device-id` (default: `SAFEROUTE_001`)

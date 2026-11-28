@@ -23,6 +23,7 @@ import type {
   SensorPacket,
   SystemSettings,
   TelemetryHistoryPoint,
+  WorkflowStatus,
 } from '../src/types/telemetry.ts';
 import {
   assertDatabaseWritable,
@@ -206,11 +207,14 @@ function createInitialDb(): PersistedDatabase {
     deviceApiKey: defaultKey,
     device: {
       id: 'SAFEROUTE_001',
-      name: 'SafeRoute Scale Prototype Unit 01',
+      name: 'SafeRoute Arduino UNO',
+      controller: 'Arduino UNO R3',
+      connectionType: 'USB Serial',
+      communicationBridge: 'Python',
       vehicleLabel: 'Demo Chassis MK-I',
       vehiclePlate: 'IOT-PROTO-01',
-      firmwareVersion: '2.0.0-esp32',
-      mcu: 'ESP32-WROOM-32D (Dual-Core 240MHz)',
+      firmwareVersion: '2.1.0-arduino-uno',
+      mcu: 'Arduino UNO R3 (ATmega328P · 16MHz)',
       apiKeyMasked: maskKey(defaultKey),
       registeredAt: new Date().toISOString(),
       lastSeenAt: null,
@@ -220,11 +224,11 @@ function createInitialDb(): PersistedDatabase {
       demoPacketCount: 0,
       components: [
         {
-          id: 'esp32',
-          name: 'ESP32 Controller Board',
-          partNumber: 'ESP32-WROOM-32D',
-          interfaceBus: 'Wi-Fi 802.11 b/g/n · HTTPS',
-          role: 'Main MCU & Sensor Fusion Hub',
+          id: 'arduino',
+          name: 'Arduino UNO R3 Controller',
+          partNumber: 'Arduino UNO R3 (ATmega328P)',
+          interfaceBus: 'USB Serial (9600 bps) → Python Bridge',
+          role: 'Main MCU & Sensor Acquisition Node',
           status: 'OFFLINE',
           available: false,
           lastCheckedAt: null,
@@ -233,7 +237,7 @@ function createInitialDb(): PersistedDatabase {
           id: 'mpu6050',
           name: 'MPU6050 6-Axis IMU',
           partNumber: 'InvenSense MPU-6050',
-          interfaceBus: 'I2C (0x68) · GPIO 21/22',
+          interfaceBus: 'I2C (0x68) · Pins A4/A5',
           role: '3-Axis Accelerometer & Gyroscope',
           status: 'OFFLINE',
           available: false,
@@ -243,7 +247,7 @@ function createInitialDb(): PersistedDatabase {
           id: 'sw420',
           name: 'SW-420 Vibration Sensor',
           partNumber: 'SW-420 NC Module',
-          interfaceBus: 'Digital/Analog · GPIO 34',
+          interfaceBus: 'Digital Input · Pin D2',
           role: 'High-Sensitivity Shock & Impact Trigger',
           status: 'OFFLINE',
           available: false,
@@ -253,7 +257,7 @@ function createInitialDb(): PersistedDatabase {
           id: 'neo6m',
           name: 'NEO-6M GPS Module',
           partNumber: 'u-blox NEO-6M-0-001',
-          interfaceBus: 'UART2 (9600 bps) · GPIO 16/17',
+          interfaceBus: 'UART SoftwareSerial (9600 bps) · Pins D4/D3',
           role: 'Satellite Positioning & Velocity',
           status: 'OFFLINE',
           available: false,
@@ -263,7 +267,7 @@ function createInitialDb(): PersistedDatabase {
           id: 'buzzer',
           name: 'Active Piezo Buzzer',
           partNumber: '5V Active Buzzer',
-          interfaceBus: 'Digital PWM · GPIO 25',
+          interfaceBus: 'Digital PWM · Pin D8',
           role: 'Pre-Alert & Local Acoustic Warning',
           status: 'OFFLINE',
           available: false,
@@ -273,7 +277,7 @@ function createInitialDb(): PersistedDatabase {
           id: 'button',
           name: 'Tactile Emergency / Cancel Button',
           partNumber: 'Momentary Push Switch',
-          interfaceBus: 'Interrupt Pull-Up · GPIO 26',
+          interfaceBus: 'Digital Pull-Up · Pin D7',
           role: 'False-Alert Cancel & Manual SOS',
           status: 'OFFLINE',
           available: false,
@@ -380,6 +384,15 @@ function normalizeDb(parsed: PersistedDatabase): PersistedDatabase {
     notifyWhatsapp: c.notifyWhatsapp ?? false,
   }));
 
+  const rawName = String(parsed.device?.name ?? '');
+  const rawMcu = String(parsed.device?.mcu ?? '');
+  const rawFw = String(parsed.device?.firmwareVersion ?? '');
+  const isLegacyEsp32Device =
+    rawName.toLowerCase().includes('esp32') ||
+    rawName.includes('Scale Prototype') ||
+    rawMcu.toLowerCase().includes('esp32') ||
+    rawFw.toLowerCase().includes('esp32');
+
   const device: DeviceInfo = {
     ...base.device,
     ...(parsed.device ?? {}),
@@ -387,20 +400,44 @@ function normalizeDb(parsed: PersistedDatabase): PersistedDatabase {
       parsed.device?.id === 'ESP32-SR-01'
         ? 'SAFEROUTE_001'
         : parsed.device?.id ?? base.device.id,
+    name: isLegacyEsp32Device || !parsed.device?.name ? base.device.name : parsed.device.name,
+    controller: base.device.controller,
+    connectionType: base.device.connectionType,
+    communicationBridge: base.device.communicationBridge,
+    firmwareVersion:
+      isLegacyEsp32Device || !parsed.device?.firmwareVersion
+        ? base.device.firmwareVersion
+        : parsed.device.firmwareVersion,
+    mcu: isLegacyEsp32Device || !parsed.device?.mcu ? base.device.mcu : parsed.device.mcu,
     lastTransmissionStatus: parsed.device?.lastTransmissionStatus ?? 'WAITING FOR DATA',
     healthSummary: parsed.device?.healthSummary ?? 'AWAITING_SIGNAL',
     demoPacketCount: parsed.device?.demoPacketCount ?? 0,
-    components: (parsed.device?.components ?? base.device.components).map((comp) => ({
-      ...comp,
-      available: comp.available ?? false,
-    })),
+    components: (parsed.device?.components ?? base.device.components).map((comp) => {
+      if (comp.id === 'esp32' || comp.id === 'arduino') {
+        const baseCtrl = base.device.components[0];
+        return {
+          ...baseCtrl,
+          status: comp.status ?? 'OFFLINE',
+          available: comp.available ?? false,
+          lastCheckedAt: comp.lastCheckedAt ?? null,
+        };
+      }
+      const baseMatch = base.device.components.find((b) => b.id === comp.id);
+      return {
+        ...comp,
+        interfaceBus: baseMatch ? baseMatch.interfaceBus : comp.interfaceBus,
+        available: comp.available ?? false,
+      };
+    }),
   };
 
   const incidents: IncidentRecord[] = (parsed.incidents ?? []).map((inc) => ({
     ...inc,
     dataSource:
-      inc.dataSource ??
-      (inc.gpsSource === 'LIVE_NEO6M' ? 'ESP32_HARDWARE' : 'DEMO_SIMULATION'),
+      (inc.dataSource as string) === 'ESP32_HARDWARE'
+        ? 'ARDUINO_HARDWARE'
+        : inc.dataSource ??
+          (inc.gpsSource === 'LIVE_NEO6M' ? 'ARDUINO_HARDWARE' : 'DEMO_SIMULATION'),
     deviceInfoSnapshot: inc.deviceInfoSnapshot ?? {
       id: device.id,
       name: device.name,
@@ -518,6 +555,9 @@ let lastHardwareTelemetryMs: number | null = null;
 let lastHardwareTelemetryAt: string | null = null;
 let lastDemoTelemetryMs: number | null = null;
 let lastTelemetryAt: string | null = null;
+let lastCancelledAt: string | null = null;
+let lastCancelledMs: number | null = null;
+let lastConfirmedWasManualSos = false;
 let alertState: AlertState = 'NORMAL';
 let latestAnalysis: ClassificationAnalysis | null = null;
 let activeCountdown: ActiveCountdown | null = null;
@@ -531,6 +571,35 @@ let recentWindowPackets: { tsMs: number; packet: SensorPacket }[] = [];
 let gpsTrail: GpsBreadcrumb[] = [];
 let lastNonCriticalLoggedMs = 0;
 
+function normalizePacketIo(packet: SensorPacket | null): SensorPacket | null {
+  if (!packet) return null;
+  const legacyIo = packet.io as unknown as Record<string, unknown>;
+  return {
+    ...packet,
+    source: (packet.source as string) === 'esp32' ? 'arduino' : packet.source,
+    io: {
+      buzzerActive: Boolean(legacyIo?.buzzerActive),
+      pushButtonPressed: Boolean(legacyIo?.pushButtonPressed),
+      serialPort:
+        typeof legacyIo?.serialPort === 'string' && legacyIo.serialPort
+          ? legacyIo.serialPort
+          : packet.source === 'bench-sim'
+          ? 'SIMULATED'
+          : 'USB Serial',
+      baudRate: Number.isFinite(Number(legacyIo?.baudRate)) ? Number(legacyIo.baudRate) : 9600,
+      bridgeName:
+        typeof legacyIo?.bridgeName === 'string' && legacyIo.bridgeName
+          ? legacyIo.bridgeName
+          : packet.source === 'bench-sim'
+          ? 'Browser Demo Simulator'
+          : 'Laptop Python Bridge',
+      uptimeSeconds: Number.isFinite(Number(legacyIo?.uptimeSeconds))
+        ? Number(legacyIo.uptimeSeconds)
+        : 0,
+    },
+  };
+}
+
 function applyRuntimeFromDb(runtime?: RuntimeSnapshotState, telemetryRows?: TelemetryDbRecord[]): void {
   if (runtime) {
     lastHardwareTelemetryMs = runtime.lastHardwareTelemetryMs ?? null;
@@ -540,11 +609,21 @@ function applyRuntimeFromDb(runtime?: RuntimeSnapshotState, telemetryRows?: Tele
     alertState = runtime.alertState ?? 'NORMAL';
     latestAnalysis = runtime.latestAnalysis ?? null;
     activeCountdown = runtime.activeCountdown ?? null;
-    hardwareTelemetry = runtime.hardwareTelemetry ?? null;
-    demoTelemetry = runtime.demoTelemetry ?? null;
-    currentTelemetry = runtime.currentTelemetry ?? null;
-    telemetryHistory = Array.isArray(runtime.telemetryHistory) ? runtime.telemetryHistory : [];
-    gpsTrail = Array.isArray(runtime.gpsTrail) ? runtime.gpsTrail : [];
+    hardwareTelemetry = normalizePacketIo(runtime.hardwareTelemetry ?? null);
+    demoTelemetry = normalizePacketIo(runtime.demoTelemetry ?? null);
+    currentTelemetry = normalizePacketIo(runtime.currentTelemetry ?? null);
+    telemetryHistory = Array.isArray(runtime.telemetryHistory)
+      ? runtime.telemetryHistory.map((pt) => ({
+          ...pt,
+          source: (pt.source as string) === 'esp32' ? 'arduino' : pt.source,
+        }))
+      : [];
+    gpsTrail = Array.isArray(runtime.gpsTrail)
+      ? runtime.gpsTrail.map((pt) => ({
+          ...pt,
+          source: (pt.source as string) === 'esp32' ? 'arduino' : pt.source,
+        }))
+      : [];
     lastNonCriticalLoggedMs = runtime.lastNonCriticalLoggedMs ?? 0;
   }
 
@@ -554,7 +633,7 @@ function applyRuntimeFromDb(runtime?: RuntimeSnapshotState, telemetryRows?: Tele
       .slice(-db.settings.telemetryRetentionLimit)
       .map((row) => ({
         timestamp: row.recordedAt,
-        source: row.source,
+        source: (row.source as string) === 'esp32' ? 'arduino' : row.source,
         totalG: row.totalG,
         ax: row.accelX,
         ay: row.accelY,
@@ -825,7 +904,7 @@ function updateComponentsFromPacket(
   availabilityOverrides?: Partial<Record<string, boolean>>
 ): void {
   const now = packet.timestamp;
-  if (packet.source !== 'esp32') {
+  if (packet.source !== 'arduino') {
     return;
   }
 
@@ -851,7 +930,7 @@ function updateComponentsFromPacket(
 
   const anyDegraded = db.device.components.some((c) => !c.available && c.id !== 'neo6m');
   db.device.healthSummary = anyDegraded ? 'DEGRADED' : 'HEALTHY';
-  db.device.lastTransmissionStatus = `LIVE STREAM (${packet.eventType})`;
+  db.device.lastTransmissionStatus = `USB SERIAL · PYTHON BRIDGE (${packet.eventType})`;
 }
 
 function dispatchEmergencyNotifications(incident: IncidentRecord): void {
@@ -866,7 +945,7 @@ function dispatchEmergencyNotifications(incident: IncidentRecord): void {
       : 'GPS unavailable';
 
   const sourceTag =
-    incident.dataSource === 'ESP32_HARDWARE' ? 'ESP32 HARDWARE' : 'DEMO SIMULATION';
+    incident.dataSource === 'ARDUINO_HARDWARE' ? 'ARDUINO UNO HARDWARE' : 'DEMO SIMULATION';
 
   const messageBody = `[SafeRoute Emergency · ${sourceTag}] ${incident.deviceInfoSnapshot.vehicleLabel} (${incident.deviceInfoSnapshot.id}) · ${incident.triggerReason} · Peak ${incident.peakGForce.toFixed(2)}g · Location: ${coordText}`;
 
@@ -913,10 +992,13 @@ function triggerEmergencyDispatch(
   incidentId: string,
   reason: string,
   explanation?: string,
-  forceSource?: DataSourceKind
+  forceSource?: DataSourceKind,
+  isManualSos = false
 ): IncidentRecord {
   alertState = 'EMERGENCY_ALERT_SENT';
   activeCountdown = null;
+  lastConfirmedWasManualSos = isManualSos || incidentId.startsWith('SOS-');
+  lastCancelledMs = null;
 
   const activeContacts = [...db.contacts]
     .filter((c) => c.active)
@@ -928,7 +1010,7 @@ function triggerEmergencyDispatch(
 
   const hardwareConnected = computeHardwareConnectionLabel() === 'DEVICE_ONLINE';
   const resolvedSource: DataSourceKind =
-    forceSource ?? (hardwareConnected ? 'ESP32_HARDWARE' : 'DEMO_SIMULATION');
+    forceSource ?? (hardwareConnected ? 'ARDUINO_HARDWARE' : 'DEMO_SIMULATION');
 
   let incident = db.incidents.find((inc) => inc.id === incidentId);
   if (incident) {
@@ -983,7 +1065,7 @@ function triggerEmergencyDispatch(
       longitude: cur?.gps.fix ? cur.gps.longitude : null,
       gpsSource:
         cur?.gps.fix && cur.gps.latitude !== null
-          ? cur.source === 'esp32'
+          ? cur.source === 'arduino'
             ? 'LIVE_NEO6M'
             : 'SIMULATED_DEMO'
           : 'UNAVAILABLE',
@@ -1100,6 +1182,24 @@ export function reconcileTimersFromClock(): {
   return { countdownTicked, alertChanged, stateChanged };
 }
 
+function computeWorkflowStatus(): WorkflowStatus {
+  if (alertState === 'EMERGENCY_ALERT_SENT') {
+    return lastConfirmedWasManualSos ? 'MANUAL_SOS' : 'ACCIDENT_CONFIRMED';
+  }
+  if (alertState === 'POSSIBLE_ACCIDENT') {
+    return activeCountdown ? 'WARNING_COUNTDOWN' : 'POSSIBLE_ACCIDENT';
+  }
+  if (alertState === 'WARNING') {
+    return latestAnalysis?.classification === 'ROAD_DISTURBANCE'
+      ? 'ROAD_DISTURBANCE'
+      : 'SUSPICIOUS_MOVEMENT';
+  }
+  if (lastCancelledMs !== null && Date.now() - lastCancelledMs <= 45_000) {
+    return 'WARNING_CANCELLED';
+  }
+  return 'NORMAL';
+}
+
 export function getSnapshot(): AppStateSnapshot {
   reconcileTimersFromClock();
 
@@ -1122,7 +1222,7 @@ export function getSnapshot(): AppStateSnapshot {
   }
 
   const activeDataSource: DataSourceKind = hardwareConnected
-    ? 'ESP32_HARDWARE'
+    ? 'ARDUINO_HARDWARE'
     : demoModeActive
     ? 'DEMO_SIMULATION'
     : 'NONE';
@@ -1150,7 +1250,9 @@ export function getSnapshot(): AppStateSnapshot {
     activeDataSource,
     lastTelemetryAt,
     lastHardwareTelemetryAt,
+    lastCancelledAt,
     alertState,
+    workflowStatus: computeWorkflowStatus(),
     latestAnalysis,
     activeCountdown,
     gpsAvailable,
@@ -1354,7 +1456,7 @@ function evaluateFusionEngine(packet: SensorPacket): IncidentRecord | null {
   const tiltMag = Math.max(Math.abs(mpu6050.pitch), Math.abs(mpu6050.roll));
   const t = db.thresholds;
   const packetSource: DataSourceKind =
-    packet.source === 'esp32' ? 'ESP32_HARDWARE' : 'DEMO_SIMULATION';
+    packet.source === 'arduino' ? 'ARDUINO_HARDWARE' : 'DEMO_SIMULATION';
 
   if (
     (packet.io.pushButtonPressed || packet.eventType === 'FALSE_ALERT_CANCELLED') &&
@@ -1362,14 +1464,18 @@ function evaluateFusionEngine(packet: SensorPacket): IncidentRecord | null {
     activeCountdown
   ) {
     const inc = db.incidents.find((i) => i.id === activeCountdown?.incidentId);
+    const nowIso = new Date().toISOString();
     if (inc) {
       inc.resolution = 'CANCELLED_BY_BUTTON';
       inc.cancellationStatus = 'CANCELLED_WARNING';
-      inc.resolvedAt = new Date().toISOString();
-      inc.notes = 'False alert cancelled via ESP32 physical push button.';
+      inc.resolvedAt = nowIso;
+      inc.notes = 'False alert cancelled via Arduino UNO physical push button.';
     }
     alertState = 'NORMAL';
     activeCountdown = null;
+    lastCancelledAt = nowIso;
+    lastCancelledMs = Date.now();
+    lastConfirmedWasManualSos = false;
     packet.io.buzzerActive = false;
     return inc ?? null;
   }
@@ -1378,9 +1484,10 @@ function evaluateFusionEngine(packet: SensorPacket): IncidentRecord | null {
     const sosId = `SOS-${Date.now().toString(36).toUpperCase()}`;
     return triggerEmergencyDispatch(
       sosId,
-      'Manual SOS transmitted from vehicle ESP32 node.',
-      'Physical ESP32 hardware unit requested immediate emergency assistance.',
-      packetSource
+      'Manual SOS transmitted from vehicle Arduino UNO node.',
+      'Physical Arduino UNO hardware unit requested immediate emergency assistance.',
+      packetSource,
+      true
     );
   }
 
@@ -1405,6 +1512,8 @@ function evaluateFusionEngine(packet: SensorPacket): IncidentRecord | null {
     const countdownSec = Math.min(20, Math.max(15, Math.round(t.countdownSeconds)));
 
     alertState = 'POSSIBLE_ACCIDENT';
+    lastCancelledMs = null;
+    lastConfirmedWasManualSos = false;
     activeCountdown = {
       incidentId,
       startedAt: packet.timestamp,
@@ -1454,7 +1563,7 @@ function evaluateFusionEngine(packet: SensorPacket): IncidentRecord | null {
       longitude: gps.fix ? gps.longitude : null,
       gpsSource:
         gps.fix && gps.latitude !== null
-          ? packet.source === 'esp32'
+          ? packet.source === 'arduino'
             ? 'LIVE_NEO6M'
             : 'SIMULATED_DEMO'
           : 'UNAVAILABLE',
@@ -1518,7 +1627,7 @@ function evaluateFusionEngine(packet: SensorPacket): IncidentRecord | null {
         longitude: gps.fix ? gps.longitude : null,
         gpsSource:
           gps.fix && gps.latitude !== null
-            ? packet.source === 'esp32'
+            ? packet.source === 'arduino'
               ? 'LIVE_NEO6M'
               : 'SIMULATED_DEMO'
             : 'UNAVAILABLE',
@@ -1665,7 +1774,14 @@ function normalizeIncomingTelemetry(
   const recordedIso = resolveIncomingTimestamp(body.timestamp);
   const deviceStatus = String(body.deviceStatus ?? (isSimulation ? 'SIMULATED' : 'ONLINE')).slice(0, 32);
 
-  const sos = Boolean(body.sos) || String(body.eventType ?? '').toUpperCase() === 'MANUAL_SOS';
+  const sos =
+    Boolean(body.sos) ||
+    body.buttonAction === 'sos' ||
+    String(body.eventType ?? '').toUpperCase() === 'MANUAL_SOS';
+  const cancelWarning =
+    Boolean(body.warningCancelled ?? body.cancelWarning) ||
+    body.buttonAction === 'cancel' ||
+    String(body.eventType ?? '').toUpperCase() === 'FALSE_ALERT_CANCELLED';
   const accidentDetected =
     Boolean(body.accidentDetected) ||
     String(body.eventType ?? '').toUpperCase() === 'POSSIBLE_ACCIDENT' ||
@@ -1673,6 +1789,8 @@ function normalizeIncomingTelemetry(
 
   const eventType = sos
     ? 'MANUAL_SOS'
+    : cancelWarning
+    ? 'FALSE_ALERT_CANCELLED'
     : accidentDetected
     ? 'POSSIBLE_ACCIDENT'
     : String(body.eventType ?? 'NORMAL').slice(0, 40);
@@ -1680,7 +1798,7 @@ function normalizeIncomingTelemetry(
   const packet: SensorPacket = {
     deviceId: String(body.deviceId || db.device.id).slice(0, 32),
     timestamp: recordedIso,
-    source: isSimulation ? 'bench-sim' : 'esp32',
+    source: isSimulation ? 'bench-sim' : 'arduino',
     deviceStatus,
     eventType,
     mpu6050: {
@@ -1718,9 +1836,16 @@ function normalizeIncomingTelemetry(
     },
     io: {
       buzzerActive: Boolean(body.buzzerActive ?? ioObj.buzzerActive ?? false),
-      pushButtonPressed: Boolean(body.pushButtonPressed ?? ioObj.pushButtonPressed ?? false),
-      batteryVoltage: clampNumber(body.batteryVoltage ?? ioObj.batteryVoltage, 0, 24, 4.08),
-      wifiRssiDbm: clampNumber(body.wifiRssiDbm ?? ioObj.wifiRssiDbm, -120, 0, -54),
+      pushButtonPressed: Boolean(
+        cancelWarning || body.pushButtonPressed || ioObj.pushButtonPressed || false
+      ),
+      serialPort: String(
+        body.serialPort ?? ioObj.serialPort ?? (isSimulation ? 'SIMULATED' : 'USB Serial')
+      ).slice(0, 64),
+      baudRate: clampNumber(body.baudRate ?? ioObj.baudRate, 1200, 921600, 9600),
+      bridgeName: String(
+        body.bridge ?? ioObj.bridgeName ?? (isSimulation ? 'Browser Demo Simulator' : 'Laptop Python Bridge')
+      ).slice(0, 64),
       uptimeSeconds: clampNumber(body.uptimeSeconds ?? ioObj.uptimeSeconds, 0, 1e9, 0),
     },
   };
@@ -1736,7 +1861,7 @@ function applyTelemetryPacketInMemory(
   const nowMs = Date.now();
   lastTelemetryAt = packet.timestamp;
 
-  if (packet.source === 'esp32') {
+  if (packet.source === 'arduino') {
     lastHardwareTelemetryMs = nowMs;
     lastHardwareTelemetryAt = packet.timestamp;
     hardwareTelemetry = packet;
@@ -1752,7 +1877,7 @@ function applyTelemetryPacketInMemory(
 
   const affectedIncident = evaluateFusionEngine(packet);
 
-  if (packet.source === 'esp32') {
+  if (packet.source === 'arduino') {
     hardwareTelemetry = packet;
   } else {
     demoTelemetry = packet;
@@ -1835,7 +1960,7 @@ export function processWebSocketTelemetry(
       deviceKey?: string;
       data?: Record<string, unknown>;
     };
-    if (msg?.type === 'esp32:telemetry' && msg.data) {
+    if ((msg?.type === 'arduino:telemetry' || msg?.type === 'esp32:telemetry') && msg.data) {
       if (!msg.deviceKey || !timingSafeEqualsString(msg.deviceKey, db.deviceApiKey)) {
         return { ok: false, error: 'Invalid deviceKey' };
       }
@@ -2502,7 +2627,7 @@ export function createSafeRouteApp(options?: {
         return;
       }
     } else if (!validateDeviceKey(req, body)) {
-      res.status(401).json({ error: 'Invalid or missing ESP32 device key (x-device-key).' });
+      res.status(401).json({ error: 'Invalid or missing Arduino Bridge device key (x-device-key).' });
       return;
     }
 
@@ -2537,6 +2662,7 @@ export function createSafeRouteApp(options?: {
     }
 
     assertDatabaseWritable();
+    reconcileTimersFromClock();
 
     const { packet, accidentDetected, sos } = normalizeIncomingTelemetry(body, isSimulation);
     const storedRecord = await ingestAndPersistTelemetry(packet, accidentDetected, sos, broadcast);
@@ -2550,6 +2676,8 @@ export function createSafeRouteApp(options?: {
       deviceId: packet.deviceId,
       hardwareConnectionLabel: computeHardwareConnectionLabel(),
       alertState,
+      workflowStatus: computeWorkflowStatus(),
+      lastCancelledAt,
       classification: latestAnalysis?.classification ?? 'NORMAL_MOVEMENT',
       buzzerCommand:
         alertState === 'POSSIBLE_ACCIDENT' || alertState === 'EMERGENCY_ALERT_SENT'
@@ -2573,6 +2701,7 @@ export function createSafeRouteApp(options?: {
         storageMode: snap.storageMode,
         hardwareConnectionLabel: snap.hardwareConnectionLabel,
         activeDataSource: snap.activeDataSource,
+        workflowStatus: snap.workflowStatus,
         latest: latestRecord,
         hardwareLatest: snap.hardwareTelemetry,
         demoLatest: snap.demoTelemetry,
@@ -2586,8 +2715,10 @@ export function createSafeRouteApp(options?: {
       const rawLimit = Number(req.query.limit ?? 100);
       const limit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.round(rawLimit))) : 100;
       const sourceParam =
-        req.query.source === 'esp32' || req.query.source === 'bench-sim'
-          ? req.query.source
+        req.query.source === 'arduino' || req.query.source === 'esp32' || req.query.source === 'hardware'
+          ? 'arduino'
+          : req.query.source === 'bench-sim'
+          ? 'bench-sim'
           : undefined;
       const records = await queryTelemetryHistoryRecords(limit, sourceParam, db);
       res.json({
@@ -2648,7 +2779,7 @@ export function createSafeRouteApp(options?: {
 
       const nowIso = resolveIncomingTimestamp(body.timestamp);
       const isHardware = hasDeviceKey && !body.isSimulation;
-      const dataSource: DataSourceKind = isHardware ? 'ESP32_HARDWARE' : 'DEMO_SIMULATION';
+      const dataSource: DataSourceKind = isHardware ? 'ARDUINO_HARDWARE' : 'DEMO_SIMULATION';
 
       const rawState = String(body.alertState ?? 'POSSIBLE_ACCIDENT').toUpperCase();
       const resolvedAlertState: AlertState =
@@ -2756,16 +2887,17 @@ export function createSafeRouteApp(options?: {
     asyncHandler(async (req, res) => {
       const body = (req.body ?? {}) as Record<string, unknown>;
       if (!validateDeviceKey(req, body)) {
-        res.status(401).json({ error: 'Invalid or missing ESP32 device key.' });
+        res.status(401).json({ error: 'Invalid or missing Arduino Bridge device key.' });
         return;
       }
       assertDatabaseWritable();
+      reconcileTimersFromClock();
       const { packet, accidentDetected, sos } = normalizeIncomingTelemetry(
         { ...body, eventType: body.eventType ?? 'POSSIBLE_ACCIDENT' },
         false
       );
       await ingestAndPersistTelemetry(packet, accidentDetected, sos, broadcast);
-      res.json({ ok: true, stored: true, alertState, activeCountdown });
+      res.json({ ok: true, stored: true, alertState, workflowStatus: computeWorkflowStatus(), activeCountdown });
     })
   );
 
@@ -2774,7 +2906,7 @@ export function createSafeRouteApp(options?: {
     asyncHandler(async (req, res) => {
       const body = (req.body ?? {}) as Record<string, unknown>;
       if (!validateDeviceKey(req, body)) {
-        res.status(401).json({ error: 'Invalid or missing ESP32 device key.' });
+        res.status(401).json({ error: 'Invalid or missing Arduino Bridge device key.' });
         return;
       }
       assertDatabaseWritable();
@@ -2793,7 +2925,7 @@ export function createSafeRouteApp(options?: {
         ...basePacket,
         deviceId: String(body.deviceId || basePacket.deviceId),
         timestamp: resolveIncomingTimestamp(body.timestamp),
-        source: 'esp32',
+        source: 'arduino',
         gps: {
           ...basePacket.gps,
           fix: gpsAvailable,
@@ -2814,20 +2946,21 @@ export function createSafeRouteApp(options?: {
     asyncHandler(async (req, res) => {
       const body = (req.body ?? {}) as Record<string, unknown>;
       if (!validateDeviceKey(req, body)) {
-        res.status(401).json({ error: 'Invalid or missing ESP32 device key.' });
+        res.status(401).json({ error: 'Invalid or missing Arduino Bridge device key.' });
         return;
       }
       assertDatabaseWritable();
       const sosId = `SOS-${Date.now().toString(36).toUpperCase()}`;
       const inc = triggerEmergencyDispatch(
         sosId,
-        String(body.reason || 'Manual SOS request received from ESP32 push button.'),
-        'Physical ESP32 hardware unit requested immediate emergency assistance.',
-        'ESP32_HARDWARE'
+        String(body.reason || 'Manual SOS request received from Arduino UNO push button.'),
+        'Physical Arduino UNO hardware unit requested immediate emergency assistance via Python Bridge.',
+        'ARDUINO_HARDWARE',
+        true
       );
       await persistStateChanges(inc);
       broadcast('alert:changed');
-      res.json({ ok: true, stored: true, alertState, incidentId: sosId });
+      res.json({ ok: true, stored: true, alertState, workflowStatus: computeWorkflowStatus(), incidentId: sosId });
     })
   );
 
@@ -2836,7 +2969,7 @@ export function createSafeRouteApp(options?: {
     asyncHandler(async (req, res) => {
       const body = (req.body ?? {}) as Record<string, unknown>;
       if (!validateDeviceKey(req, body)) {
-        res.status(401).json({ error: 'Invalid or missing ESP32 device key.' });
+        res.status(401).json({ error: 'Invalid or missing Arduino Bridge device key.' });
         return;
       }
       assertDatabaseWritable();
@@ -2853,7 +2986,7 @@ export function createSafeRouteApp(options?: {
       }
 
       const overrides: Partial<Record<string, boolean>> = {
-        esp32: true,
+        arduino: true,
         mpu6050: body.mpu6050Available !== undefined ? Boolean(body.mpu6050Available) : true,
         sw420: body.sw420Available !== undefined ? Boolean(body.sw420Available) : true,
         neo6m:
@@ -2871,13 +3004,9 @@ export function createSafeRouteApp(options?: {
             deviceStatus,
             io: {
               ...hardwareTelemetry.io,
-              batteryVoltage: clampNumber(
-                body.batteryVoltage,
-                0,
-                24,
-                hardwareTelemetry.io.batteryVoltage
-              ),
-              wifiRssiDbm: clampNumber(body.wifiRssiDbm, -120, 0, hardwareTelemetry.io.wifiRssiDbm),
+              serialPort: String(body.serialPort ?? hardwareTelemetry.io.serialPort ?? 'USB Serial').slice(0, 64),
+              baudRate: clampNumber(body.baudRate, 1200, 921600, hardwareTelemetry.io.baudRate),
+              bridgeName: String(body.bridge ?? hardwareTelemetry.io.bridgeName ?? 'Laptop Python Bridge').slice(0, 64),
               uptimeSeconds: clampNumber(
                 body.uptimeSeconds,
                 0,
@@ -2921,29 +3050,34 @@ export function createSafeRouteApp(options?: {
           return;
         }
       } else if (!providedKey || !timingSafeEqualsString(providedKey, db.deviceApiKey)) {
-        res.status(401).json({ error: 'Invalid ESP32 device key' });
+        res.status(401).json({ error: 'Invalid Arduino Bridge device key' });
         return;
       }
 
       assertDatabaseWritable();
+      reconcileTimersFromClock();
       const action = req.body?.action === 'sos' ? 'sos' : 'cancel';
 
       if (action === 'cancel' && alertState === 'POSSIBLE_ACCIDENT' && activeCountdown) {
         const inc = db.incidents.find((i) => i.id === activeCountdown?.incidentId);
+        const nowIso = new Date().toISOString();
         if (inc) {
           inc.resolution = 'CANCELLED_BY_BUTTON';
           inc.cancellationStatus = 'CANCELLED_WARNING';
-          inc.resolvedAt = new Date().toISOString();
-          inc.notes = 'False alert cancelled via push button.';
+          inc.resolvedAt = nowIso;
+          inc.notes = 'False alert cancelled via Arduino UNO physical push button.';
         }
         alertState = 'NORMAL';
         activeCountdown = null;
+        lastCancelledAt = nowIso;
+        lastCancelledMs = Date.now();
+        lastConfirmedWasManualSos = false;
         if (currentTelemetry) {
           currentTelemetry.io.buzzerActive = false;
         }
         await persistStateChanges(inc ?? null);
         broadcast('alert:changed');
-        res.json({ ok: true, alertState });
+        res.json({ ok: true, alertState, workflowStatus: computeWorkflowStatus() });
         return;
       }
 
@@ -2951,17 +3085,18 @@ export function createSafeRouteApp(options?: {
         const incId = `SOS-${Date.now().toString(36).toUpperCase()}`;
         const inc = triggerEmergencyDispatch(
           incId,
-          'Manual SOS triggered via push button.',
+          'Manual SOS triggered via Arduino UNO push button.',
           'Driver pressed the vehicle SOS push button.',
-          isSimulation ? 'DEMO_SIMULATION' : 'ESP32_HARDWARE'
+          isSimulation ? 'DEMO_SIMULATION' : 'ARDUINO_HARDWARE',
+          true
         );
         await persistStateChanges(inc);
         broadcast('alert:changed');
-        res.json({ ok: true, alertState, incidentId: incId });
+        res.json({ ok: true, alertState, workflowStatus: computeWorkflowStatus(), incidentId: incId });
         return;
       }
 
-      res.json({ ok: true, alertState });
+      res.json({ ok: true, alertState, workflowStatus: computeWorkflowStatus() });
     })
   );
 
@@ -2993,9 +3128,9 @@ export function createSafeRouteApp(options?: {
       assertDatabaseWritable();
       lastDemoTelemetryMs = null;
       demoTelemetry = null;
-      telemetryHistory = telemetryHistory.filter((pt) => pt.source === 'esp32');
-      gpsTrail = gpsTrail.filter((pt) => pt.source === 'esp32');
-      db.incidents = db.incidents.filter((inc) => inc.dataSource === 'ESP32_HARDWARE');
+      telemetryHistory = telemetryHistory.filter((pt) => pt.source === 'arduino');
+      gpsTrail = gpsTrail.filter((pt) => pt.source === 'arduino');
+      db.incidents = db.incidents.filter((inc) => inc.dataSource === 'ARDUINO_HARDWARE');
       const validIds = new Set(db.incidents.map((i) => i.id));
       db.notificationLogs = db.notificationLogs.filter((n) => validIds.has(n.incidentId));
       if (alertState !== 'NORMAL' && computeHardwareConnectionLabel() !== 'DEVICE_ONLINE') {
@@ -3010,7 +3145,7 @@ export function createSafeRouteApp(options?: {
     })
   );
 
-  // POST /api/sos accepts Operator/Admin Bearer auth OR valid ESP32 x-device-key
+  // POST /api/sos accepts Operator/Admin Bearer auth OR valid Arduino Bridge x-device-key
   app.post(
     '/api/sos',
     asyncHandler(async (req, res) => {
@@ -3036,7 +3171,7 @@ export function createSafeRouteApp(options?: {
       const reason =
         String(body.reason ?? '').trim() ||
         (hasDeviceKey
-          ? 'Emergency SOS triggered by ESP32 hardware unit.'
+          ? 'Emergency SOS triggered by Arduino UNO hardware unit.'
           : 'Manual Emergency SOS requested by dashboard operator.');
       const isDemo = Boolean(body.isSimulation);
       const incId = `SOS-${Date.now().toString(36).toUpperCase()}`;
@@ -3044,9 +3179,10 @@ export function createSafeRouteApp(options?: {
         incId,
         reason,
         hasDeviceKey
-          ? 'Physical ESP32 hardware unit requested immediate emergency assistance.'
+          ? 'Physical Arduino UNO hardware unit requested immediate emergency assistance via Python Bridge.'
           : 'Emergency assistance requested manually via dashboard SOS button.',
-        isDemo ? 'DEMO_SIMULATION' : hasDeviceKey ? 'ESP32_HARDWARE' : undefined
+        isDemo ? 'DEMO_SIMULATION' : hasDeviceKey ? 'ARDUINO_HARDWARE' : undefined,
+        true
       );
       await persistStateChanges(inc);
       broadcast('alert:changed');
@@ -3062,6 +3198,7 @@ export function createSafeRouteApp(options?: {
       const source = req.body?.source === 'button' ? 'CANCELLED_BY_BUTTON' : 'CANCELLED_BY_OPERATOR';
       const now = new Date().toISOString();
       let updatedIncident: IncidentRecord | null = null;
+      const wasCountdown = alertState === 'POSSIBLE_ACCIDENT';
 
       if (activeCountdown) {
         const inc = db.incidents.find((i) => i.id === activeCountdown?.incidentId);
@@ -3089,6 +3226,11 @@ export function createSafeRouteApp(options?: {
 
       alertState = 'NORMAL';
       activeCountdown = null;
+      lastConfirmedWasManualSos = false;
+      if (wasCountdown) {
+        lastCancelledAt = now;
+        lastCancelledMs = Date.now();
+      }
       if (latestAnalysis && latestAnalysis.classification === 'POSSIBLE_ACCIDENT') {
         latestAnalysis = {
           ...latestAnalysis,

@@ -15,10 +15,14 @@ CREATE TABLE IF NOT EXISTS saferoute_users (
 
 CREATE INDEX IF NOT EXISTS idx_saferoute_users_email ON saferoute_users (email);
 
+-- If upgrading from an earlier SafeRoute schema where only 'esp32' was allowed, also run:
+-- ALTER TABLE saferoute_telemetry DROP CONSTRAINT IF EXISTS saferoute_telemetry_source_check;
+-- ALTER TABLE saferoute_telemetry ADD CONSTRAINT saferoute_telemetry_source_check CHECK (source IN ('arduino', 'esp32', 'bench-sim'));
+
 CREATE TABLE IF NOT EXISTS saferoute_telemetry (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   device_id TEXT NOT NULL,
-  source TEXT NOT NULL CHECK (source IN ('esp32', 'bench-sim')),
+  source TEXT NOT NULL CHECK (source IN ('arduino', 'esp32', 'bench-sim')),
   recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   accel_x DOUBLE PRECISION NOT NULL,
   accel_y DOUBLE PRECISION NOT NULL,

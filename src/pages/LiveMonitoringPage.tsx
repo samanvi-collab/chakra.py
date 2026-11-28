@@ -1,7 +1,29 @@
 import React from 'react';
-import { Activity, Clock, FlaskConical, MapPin, Radio, ShieldAlert, Square, WifiOff } from 'lucide-react';
+import {
+  Activity,
+  Clock,
+  FlaskConical,
+  MapPin,
+  Radio,
+  ShieldAlert,
+  Square,
+  Volume2,
+  WifiOff,
+} from 'lucide-react';
 import { useSafeRoute } from '../context/SafeRouteContext';
 import { TelemetryWaveChart } from '../components/TelemetryWaveChart';
+import type { WorkflowStatus } from '../types/telemetry';
+
+const WORKFLOW_LABELS: Record<WorkflowStatus, string> = {
+  NORMAL: 'Normal',
+  ROAD_DISTURBANCE: 'Road Disturbance',
+  SUSPICIOUS_MOVEMENT: 'Suspicious Movement',
+  POSSIBLE_ACCIDENT: 'Possible Accident',
+  WARNING_COUNTDOWN: 'Warning Countdown',
+  ACCIDENT_CONFIRMED: 'Accident Confirmed',
+  WARNING_CANCELLED: 'Warning Cancelled',
+  MANUAL_SOS: 'Manual SOS',
+};
 
 export const LiveMonitoringPage: React.FC = () => {
   const {
@@ -9,6 +31,7 @@ export const LiveMonitoringPage: React.FC = () => {
     simRunning,
     setBenchModalOpen,
     stopBenchSimulation,
+    setActiveSection,
   } = useSafeRoute();
 
   if (!snapshot) return null;
@@ -20,6 +43,8 @@ export const LiveMonitoringPage: React.FC = () => {
     gpsAvailable,
     lastTelemetryAt,
     latestAnalysis,
+    workflowStatus,
+    activeCountdown,
     currentTelemetry,
     telemetryHistory,
     thresholds,
@@ -29,13 +54,28 @@ export const LiveMonitoringPage: React.FC = () => {
   const mpu = currentTelemetry?.mpu6050 ?? null;
   const sw = currentTelemetry?.sw420 ?? null;
   const gps = currentTelemetry?.gps ?? null;
+  const io = currentTelemetry?.io ?? null;
 
   const connLabelText =
     hardwareConnectionLabel === 'DEVICE_ONLINE'
-      ? 'DEVICE ONLINE'
+      ? 'CONNECTED'
       : hardwareConnectionLabel === 'DEVICE_OFFLINE'
-      ? 'DEVICE OFFLINE'
+      ? 'DISCONNECTED'
       : 'WAITING FOR DATA';
+
+  const workflowLabel = WORKFLOW_LABELS[workflowStatus] ?? 'Normal';
+  const workflowColor =
+    workflowStatus === 'ACCIDENT_CONFIRMED' || workflowStatus === 'MANUAL_SOS'
+      ? 'text-red-400'
+      : workflowStatus === 'POSSIBLE_ACCIDENT' || workflowStatus === 'WARNING_COUNTDOWN'
+      ? 'text-orange-400'
+      : workflowStatus === 'SUSPICIOUS_MOVEMENT' || workflowStatus === 'ROAD_DISTURBANCE'
+      ? 'text-amber-400'
+      : workflowStatus === 'WARNING_CANCELLED'
+      ? 'text-sky-400'
+      : 'text-emerald-400';
+
+  const tiltMax = mpu ? Math.max(Math.abs(mpu.pitch), Math.abs(mpu.roll)) : null;
 
   return (
     <div className="space-y-6">
@@ -45,16 +85,20 @@ export const LiveMonitoringPage: React.FC = () => {
           {isOffline ? (
             <WifiOff className="w-5 h-5 text-slate-400 mt-0.5 shrink-0" />
           ) : (
-            <Radio className={`w-5 h-5 mt-0.5 shrink-0 ${demoModeActive ? 'text-amber-400' : 'text-emerald-400'}`} />
+            <Radio
+              className={`w-5 h-5 mt-0.5 shrink-0 ${
+                demoModeActive ? 'text-amber-400' : 'text-emerald-400'
+              }`}
+            />
           )}
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-semibold text-white">
                 {connectionStatus === 'CONNECTED'
-                  ? 'Live ESP32 Hardware Telemetry Stream'
+                  ? 'Live Arduino UNO Telemetry Stream (USB Serial → Python Bridge)'
                   : demoModeActive
                   ? 'DEMONSTRATION MODE — Simulated Telemetry Stream'
-                  : 'Waiting for Hardware Telemetry'}
+                  : 'Device Disconnected — No Live Hardware Data'}
               </h2>
               <span
                 className={`text-xs font-mono font-semibold ${
@@ -70,9 +114,11 @@ export const LiveMonitoringPage: React.FC = () => {
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
               {isOffline
-                ? 'Connect an ESP32 node to POST /api/hardware/telemetry or launch Demonstration Mode to test real-time waveforms.'
+                ? 'Connect your Arduino UNO R3 via USB cable and start the Laptop Python Bridge (saferoute_bridge.py) or open Demo Mode.'
                 : `Receiving multi-sensor frames from ${currentTelemetry?.deviceId ?? 'SAFEROUTE_001'} · Source: ${
-                    demoModeActive ? 'DEMO SIMULATION' : 'ESP32 HARDWARE'
+                    demoModeActive
+                      ? 'DEMO SIMULATION'
+                      : `ARDUINO UNO (${io?.serialPort ?? 'USB_SERIAL'} → ${io?.bridgeName ?? 'PYTHON_BRIDGE'})`
                   } · Samples: ${telemetryHistory.length}`}
             </p>
           </div>
@@ -100,64 +146,70 @@ export const LiveMonitoringPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Explicit Required Live Readout Grid */}
+      {/* Explicit Required Live Readout Grid (MPU6050, SW-420, NEO-6M GPS, Workflow & Buzzer) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {/* Acceleration Values */}
+        {/* MPU6050 Acceleration Magnitude & 3-Axis */}
         <div className="bg-[#0C1322] border border-slate-800 rounded-xl p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Acceleration (MPU6050)</span>
+            <span>MPU6050 Acceleration Magnitude</span>
             <Activity className="w-4 h-4 text-sky-400" />
           </div>
           <div className="text-lg font-bold font-mono text-white">
-            {mpu ? `${mpu.totalG.toFixed(3)} g` : '--'}
+            {mpu ? `${mpu.totalG.toFixed(3)} g` : 'No Live Hardware Data'}
           </div>
           <div className="text-[11px] font-mono text-slate-400">
             {mpu
               ? `Ax: ${mpu.ax.toFixed(3)} · Ay: ${mpu.ay.toFixed(3)} · Az: ${mpu.az.toFixed(3)}`
-              : 'Awaiting accelerationX / Y / Z'}
+              : 'Awaiting accelX / accelY / accelZ'}
           </div>
         </div>
 
-        {/* Gyroscope Values */}
+        {/* MPU6050 Tilt / Orientation & Gyro */}
         <div className="bg-[#0C1322] border border-slate-800 rounded-xl p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Gyroscope Rate (MPU6050)</span>
+            <span>MPU6050 Tilt / Orientation &amp; Gyro</span>
             <Activity className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="text-lg font-bold font-mono text-white">
-            {mpu
-              ? `${Math.max(Math.abs(mpu.gx), Math.abs(mpu.gy), Math.abs(mpu.gz)).toFixed(1)} °/s peak`
+            {mpu && tiltMax !== null
+              ? `${tiltMax.toFixed(1)}° (P:${mpu.pitch.toFixed(1)}° / R:${mpu.roll.toFixed(1)}°)`
               : '--'}
           </div>
           <div className="text-[11px] font-mono text-slate-400">
             {mpu
               ? `Gx: ${mpu.gx.toFixed(1)} · Gy: ${mpu.gy.toFixed(1)} · Gz: ${mpu.gz.toFixed(1)} °/s`
-              : 'Awaiting gyroscopeX / Y / Z'}
+              : 'Awaiting gyroX / gyroY / gyroZ'}
           </div>
         </div>
 
-        {/* Vibration Sensor State */}
+        {/* SW-420 Vibration Sensor */}
         <div className="bg-[#0C1322] border border-slate-800 rounded-xl p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Vibration Sensor (SW-420)</span>
-            <ShieldAlert className={`w-4 h-4 ${sw?.triggered ? 'text-red-400' : 'text-amber-400'}`} />
+            <span>SW-420 Vibration Sensor (Pin D2)</span>
+            <ShieldAlert
+              className={`w-4 h-4 ${sw?.triggered ? 'text-red-400' : 'text-amber-400'}`}
+            />
           </div>
           <div
             className={`text-lg font-bold font-mono ${
               sw ? (sw.triggered ? 'text-red-400' : 'text-emerald-400') : 'text-slate-400'
             }`}
           >
-            {sw ? (sw.triggered ? 'VIBRATION DETECTED' : 'NO VIBRATION') : 'WAITING FOR DATA'}
+            {sw ? `Detected: ${sw.triggered ? 'YES' : 'NO'}` : 'DISCONNECTED'}
           </div>
           <div className="text-[11px] font-mono text-slate-400">
-            {sw ? `Intensity: ${Math.round(sw.intensity)}% · Pulses: ${sw.pulseCount}` : 'SW-420 digital pin idle'}
+            {sw
+              ? `Status: ${
+                  sw.triggered ? 'IMPACT VIBRATION ACTIVE' : 'QUIET / BASELINE'
+                } (${Math.round(sw.intensity)}%)`
+              : 'SW-420 pin D2 awaiting Arduino UNO'}
           </div>
         </div>
 
-        {/* GPS Coordinates & Availability */}
+        {/* NEO-6M GPS Coordinates & Location on Map */}
         <div className="bg-[#0C1322] border border-slate-800 rounded-xl p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>GPS Coordinates (NEO-6M)</span>
+            <span>NEO-6M GPS (Pins D4/D3)</span>
             <MapPin className="w-4 h-4 text-sky-400" />
           </div>
           <div
@@ -170,53 +222,71 @@ export const LiveMonitoringPage: React.FC = () => {
             }`}
           >
             {gpsAvailable && gps && gps.latitude !== null && gps.longitude !== null
-              ? `${gps.latitude.toFixed(6)}, ${gps.longitude.toFixed(6)}`
-              : 'GPS UNAVAILABLE'}
+              ? `Lat ${gps.latitude.toFixed(6)}, Lng ${gps.longitude.toFixed(6)}`
+              : 'GPS Unavailable'}
           </div>
-          <div className="text-[11px] font-mono text-slate-400">
-            {gpsAvailable
-              ? demoModeActive
-                ? 'GPS AVAILABLE (DEMO SIMULATED)'
-                : `GPS AVAILABLE · ${gps?.satellites ?? 0} sats · ${gps?.speedKmh.toFixed(1) ?? '0.0'} km/h`
-              : 'No valid NEO-6M satellite fix'}
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+            <span className="truncate">
+              {gpsAvailable
+                ? demoModeActive
+                  ? 'Available (DEMO)'
+                  : `Available · ${gps?.satellites ?? 0} sats`
+                : 'No valid NEO-6M fix'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setActiveSection('gps-tracking')}
+              className="text-sky-400 hover:text-sky-300 font-semibold whitespace-nowrap shrink-0"
+            >
+              Location on Map →
+            </button>
           </div>
         </div>
 
-        {/* Device Connection & Last Timestamp */}
+        {/* Accident Detection Workflow State */}
         <div className="bg-[#0C1322] border border-slate-800 rounded-xl p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Device Connection &amp; Timestamp</span>
-            <Clock className="w-4 h-4 text-slate-400" />
+            <span>Accident Detection Workflow</span>
+            <ShieldAlert className="w-4 h-4 text-sky-400" />
+          </div>
+          <div className={`text-base font-bold font-mono ${workflowColor}`}>
+            {workflowLabel}
+          </div>
+          <div className="text-[11px] text-slate-400 truncate">
+            {activeCountdown && workflowStatus === 'WARNING_COUNTDOWN'
+              ? `Countdown active: ${activeCountdown.remainingSeconds}s remaining`
+              : latestAnalysis
+              ? latestAnalysis.explanation
+              : 'Normal baseline — awaiting sensor telemetry.'}
+          </div>
+        </div>
+
+        {/* Buzzer & Emergency Warning Status + Timestamp */}
+        <div className="bg-[#0C1322] border border-slate-800 rounded-xl p-4 space-y-1.5">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>Buzzer &amp; Bridge Status (Pin D8)</span>
+            <Volume2 className={`w-4 h-4 ${io?.buzzerActive ? 'text-red-400' : 'text-slate-400'}`} />
           </div>
           <div
             className={`text-sm font-bold font-mono ${
-              hardwareConnectionLabel === 'DEVICE_ONLINE'
-                ? 'text-emerald-400'
-                : hardwareConnectionLabel === 'DEVICE_OFFLINE'
+              io?.buzzerActive
                 ? 'text-red-400'
+                : hardwareConnectionLabel === 'DEVICE_ONLINE'
+                ? 'text-emerald-400'
                 : 'text-slate-300'
             }`}
           >
-            {connLabelText}
+            {io
+              ? io.buzzerActive
+                ? 'BUZZER ACTIVE · EMERGENCY WARNING'
+                : 'Buzzer Standby'
+              : 'Device Disconnected'}
           </div>
-          <div className="text-[11px] font-mono text-slate-400">
-            Last packet: {lastTelemetryAt ? new Date(lastTelemetryAt).toLocaleString() : 'Never received'}
-          </div>
-        </div>
-
-        {/* Current Detection Classification */}
-        <div className="bg-[#0C1322] border border-slate-800 rounded-xl p-4 space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Current Classification</span>
-            <ShieldAlert className="w-4 h-4 text-sky-400" />
-          </div>
-          <div className="text-sm font-bold font-mono text-white">
-            {latestAnalysis ? latestAnalysis.label : 'Normal movement (Idle)'}
-          </div>
-          <div className="text-[11px] text-slate-400 truncate">
-            {latestAnalysis
-              ? latestAnalysis.explanation
-              : 'Multi-sensor classifier ready for incoming telemetry.'}
+          <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5 truncate">
+            <Clock className="w-3 h-3 shrink-0" />
+            <span>
+              Last packet: {lastTelemetryAt ? new Date(lastTelemetryAt).toLocaleString() : 'Never received'}
+            </span>
           </div>
         </div>
       </div>
@@ -234,9 +304,7 @@ export const LiveMonitoringPage: React.FC = () => {
             label: 'Impact Threshold',
             color: '#EF4444',
           }}
-          series={[
-            { key: 'totalG', label: 'Total G', color: '#38BDF8', unit: 'g' },
-          ]}
+          series={[{ key: 'totalG', label: 'Total G', color: '#38BDF8', unit: 'g' }]}
         />
 
         <TelemetryWaveChart

@@ -468,7 +468,7 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       notify({
         tone: 'success',
         title: 'Simulated demonstration records cleared',
-        message: 'Any real ESP32 hardware records remain preserved.',
+        message: 'Any real Arduino UNO hardware records remain preserved.',
       });
     } catch (err) {
       notify({
@@ -952,8 +952,8 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       await syncSnapshotIfPolling();
       notify({
         tone: 'success',
-        title: 'ESP32 device key rotated',
-        message: 'Copy the new key into your ESP32 firmware sketch.',
+        title: 'Arduino UNO / Python Bridge device key rotated',
+        message: 'Set SAFEROUTE_DEVICE_KEY in your laptop Python bridge environment.',
       });
       return { apiKey: data.apiKey };
     } catch (err) {

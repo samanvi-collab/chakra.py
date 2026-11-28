@@ -182,12 +182,14 @@ export const IncidentHistoryPage: React.FC = () => {
                     <td className="py-3 px-4 font-mono whitespace-nowrap">
                       <span
                         className={
-                          inc.dataSource === 'ESP32_HARDWARE'
+                          inc.dataSource === 'ARDUINO_HARDWARE'
                             ? 'text-emerald-400 font-semibold'
                             : 'text-amber-400 font-semibold'
                         }
                       >
-                        {inc.dataSource === 'ESP32_HARDWARE' ? 'ESP32 HARDWARE' : 'DEMO SIMULATION'}
+                        {inc.dataSource === 'ARDUINO_HARDWARE'
+                          ? 'ARDUINO HARDWARE'
+                          : 'DEMO SIMULATION'}
                       </span>
                     </td>
                     <td className="py-3 px-4 font-mono text-slate-400 whitespace-nowrap">
@@ -331,7 +333,7 @@ export const IncidentHistoryPage: React.FC = () => {
                     <span className="text-slate-400">Data Source:</span>
                     <span
                       className={
-                        selectedIncident.dataSource === 'ESP32_HARDWARE'
+                        selectedIncident.dataSource === 'ARDUINO_HARDWARE'
                           ? 'text-emerald-400'
                           : 'text-amber-400'
                       }

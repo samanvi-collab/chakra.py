@@ -80,7 +80,7 @@ export const AnalyticsPage: React.FC = () => {
         </div>
 
         <div className="bg-[#0C1322] border border-slate-800 rounded-xl p-5">
-          <div className="text-xs text-slate-400">ESP32 Hardware Packets</div>
+          <div className="text-xs text-slate-400">Arduino UNO Hardware Packets</div>
           <div className="mt-2 text-2xl font-bold font-mono text-white">
             {device.packetCount}
           </div>

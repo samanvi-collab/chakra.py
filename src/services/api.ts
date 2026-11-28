@@ -221,7 +221,7 @@ export const safeRouteApi = {
     );
   },
 
-  async getTelemetryHistory(limit = 100, source?: 'esp32' | 'bench-sim') {
+  async getTelemetryHistory(limit = 100, source?: 'arduino' | 'bench-sim') {
     const qs = new URLSearchParams({ limit: String(limit) });
     if (source) qs.set('source', source);
     return requestJson<{ ok: boolean; count: number; records: Record<string, unknown>[] }>(

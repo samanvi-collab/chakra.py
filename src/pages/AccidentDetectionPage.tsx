@@ -152,7 +152,7 @@ export const AccidentDetectionPage: React.FC = () => {
           <p className="text-sm text-slate-200 leading-relaxed">
             {analysis
               ? analysis.explanation
-              : 'No live ESP32 or Bench Simulator packets received yet. Connect hardware or run a scenario to inspect real-time multi-sensor classification reasoning.'}
+              : 'No live Arduino UNO or Bench Simulator packets received yet. Connect hardware via the Laptop Python Bridge or run a scenario to inspect real-time multi-sensor classification reasoning.'}
           </p>
 
           {/* 5 Signal Checks Breakdown */}
