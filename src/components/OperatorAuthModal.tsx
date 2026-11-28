@@ -105,7 +105,7 @@ export const OperatorAuthModal: React.FC = () => {
 
     setSuccessMsg(
       mode === 'setup'
-        ? 'Primary Operator account initialized and signed in.'
+        ? 'Primary Administrator account initialized and signed in.'
         : mode === 'register'
         ? 'Account created and signed in.'
         : 'Authentication verified. Session is now active.'
@@ -128,7 +128,7 @@ export const OperatorAuthModal: React.FC = () => {
             )}
             <h2 className="text-base font-semibold text-white">
               {mode === 'setup'
-                ? 'Initialize Primary Operator'
+                ? 'Initialize Primary Administrator'
                 : mode === 'register'
                 ? 'Create SafeRoute Account'
                 : 'Sign In to SafeRoute'}
@@ -159,7 +159,7 @@ export const OperatorAuthModal: React.FC = () => {
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              {needsSetup ? 'Initialize Operator' : 'Sign In'}
+              {needsSetup ? 'Initialize Admin' : 'Sign In'}
             </button>
             <button
               type="button"
@@ -181,9 +181,9 @@ export const OperatorAuthModal: React.FC = () => {
         <form onSubmit={handleSubmit} noValidate className="p-6 pt-4 space-y-4">
           <p className="text-xs text-slate-400 leading-relaxed">
             {mode === 'setup'
-              ? 'No Operator exists yet. Create the primary Operator account to manage emergency alerts and hardware settings.'
+              ? 'No Administrator exists yet. Create the primary ADMIN account to manage system settings, hardware keys, and user roles.'
               : mode === 'register'
-              ? 'Register with any valid email address. New accounts start as standard Users (view-only) unless authorized as an Operator.'
+              ? 'Register with any valid email address. New accounts receive standard User (view-only) permissions unless authorized with a server code.'
               : 'Sign in with your registered email and password.'}
           </p>
 
@@ -191,8 +191,8 @@ export const OperatorAuthModal: React.FC = () => {
             <Info className="w-3.5 h-3.5 text-sky-400 mt-0.5 shrink-0" />
             <span>
               {isEnvGuarded
-                ? 'Server operator authorization guard is active. Passwords are salted and hashed via scrypt.'
-                : 'Passwords are salted and hashed server-side via scrypt. New registrations receive standard User access by default.'}
+                ? 'Server authorization guard is active. Passwords are salted and hashed via scrypt.'
+                : 'Passwords are salted and hashed server-side via scrypt. Ordinary registrations start with User access.'}
             </span>
           </div>
 

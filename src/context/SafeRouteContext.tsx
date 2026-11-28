@@ -9,6 +9,7 @@ import React, {
 import { getWebSocketUrl, safeRouteApi } from '../services/api';
 import type { ToastItem } from '../components/ToastContainer';
 import type {
+  AccountRole,
   AppStateSnapshot,
   AuthStatus,
   DetectionThresholds,
@@ -66,11 +67,11 @@ interface SafeRouteContextValue {
     name: string;
     email: string;
     passcode: string;
-    role: 'operator' | 'user';
+    role: AccountRole;
   }) => Promise<string | null>;
   updateOperatorAccount: (
     id: string,
-    patch: { name?: string; role?: 'operator' | 'user'; active?: boolean; passcode?: string }
+    patch: { name?: string; role?: AccountRole; active?: boolean; passcode?: string }
   ) => Promise<string | null>;
   removeOperatorAccount: (id: string) => Promise<string | null>;
   triggerManualSos: (reason?: string, isSimulation?: boolean) => Promise<void>;
@@ -177,7 +178,7 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [fetchAuthStatus, fetchInitialState, authToken]);
 
   useEffect(() => {
-    if (authToken && authStatus?.role === 'operator') {
+    if (authToken && authStatus?.role === 'admin') {
       refreshOperators();
     } else {
       setOperators([]);
@@ -282,27 +283,42 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   }, [wsConnected]);
 
-  const requireAuthOrPrompt = useCallback((): boolean => {
-    if (!authToken) {
-      setAuthModalOpen(true);
-      notify({
-        tone: 'info',
-        title: 'Sign-in required',
-        message: 'Sign in with an authorized Operator account to run controls or modify settings.',
-      });
-      return false;
-    }
-    if (authStatus?.role !== 'operator') {
-      notify({
-        tone: 'warning',
-        title: 'Operator permissions required',
-        message:
-          'Your account has standard User (view-only) access. Request Operator authorization in Settings.',
-      });
-      return false;
-    }
-    return true;
-  }, [authStatus?.role, authToken, notify]);
+  const requireAuthOrPrompt = useCallback(
+    (requiredLevel: 'operator' | 'admin' = 'operator'): boolean => {
+      if (!authToken) {
+        setAuthModalOpen(true);
+        notify({
+          tone: 'info',
+          title: 'Sign-in required',
+          message:
+            requiredLevel === 'admin'
+              ? 'Sign in with an Administrator (ADMIN) account to change system settings or user roles.'
+              : 'Sign in with an authorized Operator or Admin account to run controls or modify settings.',
+        });
+        return false;
+      }
+      if (requiredLevel === 'admin' && authStatus?.role !== 'admin') {
+        notify({
+          tone: 'warning',
+          title: 'Administrator (ADMIN) permissions required',
+          message:
+            'Only an ADMIN account can modify hardware settings, rotate device keys, or manage user roles.',
+        });
+        return false;
+      }
+      if (authStatus?.role !== 'operator' && authStatus?.role !== 'admin') {
+        notify({
+          tone: 'warning',
+          title: 'Operator permissions required',
+          message:
+            'Your account has standard User (view-only) access. Request Operator authorization in Settings.',
+        });
+        return false;
+      }
+      return true;
+    },
+    [authStatus?.role, authToken, notify]
+  );
 
   const enterObserverMode = useCallback(() => {
     setIsEntered(true);
@@ -327,11 +343,15 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         notify({
           tone: 'success',
           title:
-            data.role === 'operator'
+            data.role === 'admin'
+              ? 'Administrator account registered'
+              : data.role === 'operator'
               ? 'Operator account registered'
               : 'User account registered',
           message:
-            data.role === 'operator'
+            data.role === 'admin'
+              ? `Signed in as ${data.operatorName} (Admin)`
+              : data.role === 'operator'
               ? `Signed in as ${data.operatorName} (Operator)`
               : `Signed in as ${data.operatorName} (Standard User · View-Only)`,
         });
@@ -352,12 +372,12 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setIsEntered(true);
         notify({
           tone: 'success',
-          title: 'Primary Operator access initialized',
-          message: `Signed in as ${data.operatorName}`,
+          title: 'Primary Administrator initialized',
+          message: `Signed in as ${data.operatorName} (Admin)`,
         });
         return null;
       } catch (err) {
-        return err instanceof Error ? err.message : 'Network error during operator setup';
+        return err instanceof Error ? err.message : 'Network error during administrator setup';
       }
     },
     [fetchAuthStatus, notify]
@@ -370,10 +390,16 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setAuthToken(data.token);
         await fetchAuthStatus(data.token);
         setIsEntered(true);
+        const roleLabel =
+          data.role === 'admin'
+            ? 'Admin'
+            : data.role === 'operator'
+            ? 'Operator'
+            : 'Standard User';
         notify({
           tone: 'success',
           title: 'Signed in to SafeRoute',
-          message: `${data.operatorName} (${data.role === 'operator' ? 'Operator' : 'Standard User'})`,
+          message: `${data.operatorName} (${roleLabel})`,
         });
         return null;
       } catch (err) {
@@ -392,8 +418,14 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         await fetchAuthStatus(data.token);
         notify({
           tone: 'success',
-          title: 'Operator permissions granted',
-          message: 'Your account now has full Operator access.',
+          title:
+            data.role === 'admin'
+              ? 'Administrator permissions granted'
+              : 'Operator permissions granted',
+          message:
+            data.role === 'admin'
+              ? 'Your account now has full Administrator access.'
+              : 'Your account now has Operator access.',
         });
         return null;
       } catch (err) {
@@ -409,7 +441,7 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       simTimerRef.current = null;
     }
     setSimRunning(false);
-    if (!authToken || authStatus?.role !== 'operator') return;
+    if (!authToken || (authStatus?.role !== 'operator' && authStatus?.role !== 'admin')) return;
     try {
       await safeRouteApi.stopSimulation(authToken);
       await syncSnapshotIfPolling();
@@ -463,16 +495,21 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       name: string;
       email: string;
       passcode: string;
-      role: 'operator' | 'user';
+      role: AccountRole;
     }): Promise<string | null> => {
-      if (!requireAuthOrPrompt()) return 'Operator sign-in required';
+      if (!requireAuthOrPrompt('admin')) return 'Administrator sign-in required';
       try {
         await safeRouteApi.createOperator(authToken, payload);
         await refreshOperators();
         await fetchAuthStatus(authToken);
         notify({
           tone: 'success',
-          title: payload.role === 'operator' ? 'Authorized operator added' : 'User account added',
+          title:
+            payload.role === 'admin'
+              ? 'Administrator account added'
+              : payload.role === 'operator'
+              ? 'Authorized operator added'
+              : 'User account added',
           message: `${payload.name} (${payload.role})`,
         });
         return null;
@@ -486,9 +523,9 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const updateOperatorAccount = useCallback(
     async (
       id: string,
-      patch: { name?: string; role?: 'operator' | 'user'; active?: boolean; passcode?: string }
+      patch: { name?: string; role?: AccountRole; active?: boolean; passcode?: string }
     ): Promise<string | null> => {
-      if (!requireAuthOrPrompt()) return 'Operator sign-in required';
+      if (!requireAuthOrPrompt('admin')) return 'Administrator sign-in required';
       try {
         await safeRouteApi.updateOperator(authToken, id, patch);
         await refreshOperators();
@@ -507,19 +544,19 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const removeOperatorAccount = useCallback(
     async (id: string): Promise<string | null> => {
-      if (!requireAuthOrPrompt()) return 'Sign in required';
+      if (!requireAuthOrPrompt('admin')) return 'Administrator sign-in required';
       try {
         await safeRouteApi.deleteOperator(authToken, id);
         await refreshOperators();
         await fetchAuthStatus(authToken);
         notify({
           tone: 'info',
-          title: 'Operator access revoked',
+          title: 'Account access revoked',
         });
         return null;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Failed to remove operator';
-        notify({ tone: 'error', title: 'Operator removal failed', message: msg });
+        const msg = err instanceof Error ? err.message : 'Failed to remove account';
+        notify({ tone: 'error', title: 'Account removal failed', message: msg });
         return msg;
       }
     },
@@ -889,7 +926,7 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     async (
       settings: SystemSettings & { vehicleLabel?: string; vehiclePlate?: string }
     ): Promise<string | null> => {
-      if (!requireAuthOrPrompt()) return 'Operator sign-in required';
+      if (!requireAuthOrPrompt('admin')) return 'Administrator sign-in required';
       try {
         await safeRouteApi.updateSettings(authToken, settings);
         await syncSnapshotIfPolling();
@@ -909,7 +946,7 @@ export const SafeRouteProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     apiKey?: string;
     error?: string;
   }> => {
-    if (!requireAuthOrPrompt()) return { error: 'Operator sign-in required' };
+    if (!requireAuthOrPrompt('admin')) return { error: 'Administrator sign-in required' };
     try {
       const data = await safeRouteApi.rotateDeviceKey(authToken);
       await syncSnapshotIfPolling();

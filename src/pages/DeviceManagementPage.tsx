@@ -3,20 +3,23 @@ import { Activity, Check, Copy, Cpu, KeyRound, Radio, RefreshCw } from 'lucide-r
 import { useSafeRoute } from '../context/SafeRouteContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 
+const PRODUCTION_TELEMETRY_URL = 'https://chakra-py-qsxj.vercel.app/api/telemetry';
+
 const CANONICAL_PAYLOAD_EXAMPLE = `{
   "deviceId": "SAFEROUTE_001",
-  "accelerationX": 0.04,
-  "accelerationY": -0.02,
-  "accelerationZ": 0.98,
-  "gyroscopeX": 1.2,
-  "gyroscopeY": -0.6,
-  "gyroscopeZ": 0.4,
-  "vibrationDetected": false,
+  "accelX": 0.12,
+  "accelY": 0.25,
+  "accelZ": 9.81,
+  "gyroX": 0.01,
+  "gyroY": 0.02,
+  "gyroZ": 0.03,
+  "vibration": false,
+  "accidentDetected": false,
   "latitude": 12.9716,
   "longitude": 77.5946,
-  "gpsAvailable": true,
-  "deviceStatus": "ONLINE",
-  "eventType": "NORMAL"
+  "gpsValid": true,
+  "sos": false,
+  "timestamp": "2026-11-28T06:30:00.000Z"
 }`;
 
 export const DeviceManagementPage: React.FC = () => {
@@ -29,10 +32,10 @@ export const DeviceManagementPage: React.FC = () => {
 
   if (!snapshot) return null;
 
-  const isOperator = authStatus?.role === 'operator';
+  const isAdmin = authStatus?.role === 'admin';
 
   const { device, hardwareConnectionLabel, gpsAvailable, hardwareTelemetry } = snapshot;
-  const telemetryEndpoint = `${window.location.origin}/api/hardware/telemetry`;
+  const telemetryEndpoint = PRODUCTION_TELEMETRY_URL;
 
   const connLabelText =
     hardwareConnectionLabel === 'DEVICE_ONLINE'
@@ -48,37 +51,78 @@ export const DeviceManagementPage: React.FC = () => {
       ? 'text-red-400'
       : 'text-slate-400';
 
-  const arduinoSnippet = `// SafeRoute ESP32 Hardware Client (MPU6050 + SW-420 + NEO-6M + Buzzer + Button)
+  const arduinoSnippet = `// SafeRoute ESP32 HTTPS Firmware Client (MPU6050 + SW-420 + NEO-6M + Buzzer + Button)
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 
-const char* SERVER_URL = "${telemetryEndpoint}";
-const char* DEVICE_KEY = "${revealedKey ?? '<YOUR_DEVICE_API_KEY>'}";
+const char* serverURL = "https://chakra-py-qsxj.vercel.app/api/telemetry";
+const char* DEVICE_KEY = "${revealedKey ?? '<YOUR_SAFEROUTE_DEVICE_KEY>'}";
+
+// ISRG Root X1 CA Certificate (Let's Encrypt / Vercel HTTPS TLS Verification)
+const char* ROOT_CA_CERT = R"EOF(
+-----BEGIN CERTIFICATE-----
+MIIFazCCA1OgAwIBAgIRAIIQz7DSQONZRGPgu2OCiwAwDQYJKoZIhvcNAQELBQAw
+TzELMAkGA1UEBhMCVVMxKTAnBgNVBAoTIEludGVybmV0IFNlY3VyaXR5IFJlc2Vh
+cmNoIEdyb3VwMRUwEwYDVQQDEwxJU1JHIFJvb3QgWDEwHhcNMTUwNjA0MTEwNDM4
+WhcNMzUwNjA0MTEwNDM4WjBPMQswCQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJu
+ZXQgU2VjdXJpdHkgUmVzZWFyY2ggR3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBY
+MTCCAiIwDQYJKoZIhvcNAQEBBQADggIPADCCAgoCggIBAK3oJHP0FDfzm54rVygc
+h77ct984kIxuPOZXoHj3dcKi/vVqbvYATyjb3miGbESTtrFj/RQSa78f0uoxmyF
++0TM8ukj13Xnfs7j/EvEhmkvBioZxaUpmZmyPfjxwv60pIgbz5MDmgK7iS4+3mX
+6UA5/TR5d8mUgjU+g4rk8Kb4Mu0UlXjIB0ttov0DiNewNwIRt18jA8+o+u3dpjq
++sWT8KOEUt+zwvo/7V3LvSye0rgTBIlDHCNAymg4VMk7BPZ7hm/ELNKjD+Jo2FR
+3qyHB5T0Y3HsLuJvW5iB4YlcNHlsdu87kGJ55tukmi8mxdAQ4Q7e2RCOFvu396j
+3x+UCB5iPNgiV5+I3lg02dZ77DnKxHZu8A/lJBdiB3QW0KtZB6awBdpUKD9jf1b
+0SHzUvKBds0pjBqAlkd25HN7rOrFleaJ1/ctaJxQZBKT5ZPt0m9STJEadao0xAH
+0ahmbWnOlFuhjuefXKnEgV4We0+UXgVCwOPjdAvBbI+e0ocS3MFEvzG6uBQE3xD
+k3SzynTnjh8BCNAw1FtxNrQHusEwMFxIt4I7mKZ9YIqioymCzLq9gwQbooMDQaH
+WBfEbwrbwqHyGO0aoSCqI3Haadr8faqU9GY/rOPNk3sgrDQoo//fb4hVC1CLQJ1
+3hef4Y53CIrU7m2Ys6xt0nUW7/vGT1M0NPAgMBAAGjQjBAMA4GA1UdDwEB/wQE
+AwIBBjAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBR5tFnme7bl5AFzgAiIyBpY
+9umbbjANBgkqhkiG9w0BAQsFAAOCAgEAVR9YqbyyqFDQDLHYGmkgJykIrGF1XIpu
++ILlaS/V9lZLubhzEFnTIZd+50xx+7LSYK05qAvqFyFWhfFQDlnrzuBZ6brJFe+
+GnY+EgPbk6ZGQ3BebYhtF8GaV0nxvwuo77x/Py9auJ/GpsMiu/X1+mvoiBOv/2X
+/qkSsisRcOj/KKNFtY2PwByVS5uCbMiogziUwthDyC3+6WVwW6LLv3xLfHTjuCv
+jHIInNzktHCgKQ5ORAzI4JMPJ+GslWYHb4phowim57iaztXOoJwTdwJx4nLCgdN
+bOhdjsnvzqvHu7UrTkXWStAmzOVyyghqpZXjFaH3pO3JLF+l+/+sKAIuvtd7u+N
+xe5AW0wdeRlN8NwdCjNPElpzVmbUq4JUagEiuTDkHzsxHpFKVK7q4+63SM1N95R
+1NbdWhscdCb+ZAJzVcoyi3B43njTOQ5yOf+1CceWxG1bQVs5ZufpsMljq4Ui0/1
+lvh+wjChP4kqKOJ2qxq4RgqsahDYVvTH9w7jXbyLeiNdd8XM2w9U/t7y0Ff/9yi
+0GE44Za4rF2LN9d11TPAmRGunUHBcnWEvgJBQl9nJEiU0Zsnvgc/ubhPgXRR4Xq
+37Z0j4r7g1SgEEzwxA57demyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21
+/+jh5Xos1AnX5iItreGCc=
+-----END CERTIFICATE-----
+)EOF";
 
 void sendTelemetry(float ax, float ay, float az,
                    float gx, float gy, float gz,
-                   bool vibrationDetected, double lat, double lng,
-                   bool gpsAvailable, const char* eventType) {
+                   bool vibration, bool accidentDetected,
+                   double lat, double lng, bool gpsValid, bool sos) {
   if (WiFi.status() != WL_CONNECTED) return;
+
+  WiFiClientSecure client;
+  client.setCACert(ROOT_CA_CERT);
+
   HTTPClient http;
-  http.begin(SERVER_URL);
+  if (!http.begin(client, serverURL)) return;
   http.addHeader("Content-Type", "application/json");
   http.addHeader("x-device-key", DEVICE_KEY);
 
   String payload = "{";
   payload += "\\"deviceId\\":\\"${device.id}\\",";
-  payload += "\\"accelerationX\\":" + String(ax, 3) + ",";
-  payload += "\\"accelerationY\\":" + String(ay, 3) + ",";
-  payload += "\\"accelerationZ\\":" + String(az, 3) + ",";
-  payload += "\\"gyroscopeX\\":" + String(gx, 2) + ",";
-  payload += "\\"gyroscopeY\\":" + String(gy, 2) + ",";
-  payload += "\\"gyroscopeZ\\":" + String(gz, 2) + ",";
-  payload += "\\"vibrationDetected\\":" + String(vibrationDetected ? "true" : "false") + ",";
+  payload += "\\"accelX\\":" + String(ax, 3) + ",";
+  payload += "\\"accelY\\":" + String(ay, 3) + ",";
+  payload += "\\"accelZ\\":" + String(az, 3) + ",";
+  payload += "\\"gyroX\\":" + String(gx, 2) + ",";
+  payload += "\\"gyroY\\":" + String(gy, 2) + ",";
+  payload += "\\"gyroZ\\":" + String(gz, 2) + ",";
+  payload += "\\"vibration\\":" + String(vibration ? "true" : "false") + ",";
+  payload += "\\"accidentDetected\\":" + String(accidentDetected ? "true" : "false") + ",";
   payload += "\\"latitude\\":" + String(lat, 6) + ",";
   payload += "\\"longitude\\":" + String(lng, 6) + ",";
-  payload += "\\"gpsAvailable\\":" + String(gpsAvailable ? "true" : "false") + ",";
-  payload += "\\"deviceStatus\\":\\"ONLINE\\",";
-  payload += "\\"eventType\\":\\"" + String(eventType) + "\\"";
+  payload += "\\"gpsValid\\":" + String(gpsValid ? "true" : "false") + ",";
+  payload += "\\"sos\\":" + String(sos ? "true" : "false");
   payload += "}";
 
   int httpCode = http.POST(payload);
@@ -222,11 +266,11 @@ void sendTelemetry(float ax, float ay, float az,
           <div className="bg-[#0C1322] border border-slate-800 rounded-xl p-6 space-y-4">
             <div className="flex items-center gap-2">
               <KeyRound className="w-4 h-4 text-sky-400" />
-              <h3 className="text-sm font-semibold text-white">ESP32 Hardware Endpoints &amp; Key</h3>
+              <h3 className="text-sm font-semibold text-white">ESP32 Production Endpoints &amp; Key</h3>
             </div>
 
             <div className="space-y-1.5">
-              <div className="text-xs text-slate-400">Primary Telemetry Endpoint (POST JSON)</div>
+              <div className="text-xs text-slate-400">Production Telemetry URL (HTTPS POST JSON)</div>
               <div className="flex items-center gap-2">
                 <code className="flex-1 px-3 py-2 bg-[#070B15] border border-slate-800 rounded-lg text-xs font-mono text-sky-300 truncate">
                   {telemetryEndpoint}
@@ -249,14 +293,14 @@ void sendTelemetry(float ax, float ay, float az,
             <div className="p-3 bg-[#070B15] border border-slate-800 rounded-lg space-y-1 text-[11px] font-mono text-slate-400">
               <div className="text-slate-300 font-semibold flex items-center gap-1.5 mb-1">
                 <Radio className="w-3.5 h-3.5 text-sky-400" />
-                <span>Supported Hardware Routes</span>
+                <span>Production API Routes</span>
               </div>
-              <div>POST /api/hardware/telemetry · Live sensor telemetry</div>
-              <div>POST /api/hardware/event · Accident / impact event</div>
-              <div>POST /api/hardware/gps · GPS coordinate update</div>
-              <div>POST /api/hardware/sos · Physical button SOS</div>
-              <div>POST /api/hardware/status · Heartbeat / offline notice</div>
-              <div>WS /ws · JSON frame type &quot;esp32:telemetry&quot;</div>
+              <div>POST /api/telemetry · Live ESP32 telemetry</div>
+              <div>GET /api/telemetry/latest · Latest stored packet</div>
+              <div>GET /api/telemetry/history · Historical telemetry</div>
+              <div>POST /api/alerts &amp; GET /api/alerts · Alerts log</div>
+              <div>POST /api/sos · Emergency SOS trigger</div>
+              <div>POST /api/device/button · Physical button cancel/SOS</div>
             </div>
 
             <div className="space-y-1.5">
@@ -274,16 +318,16 @@ void sendTelemetry(float ax, float ay, float az,
 
             <button
               type="button"
-              disabled={!isOperator}
+              disabled={!isAdmin}
               onClick={() => setConfirmRotateOpen(true)}
               className="w-full py-2.5 px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-white text-xs font-medium rounded-lg transition-colors flex items-center justify-center gap-2"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Rotate &amp; Reveal Device Key</span>
             </button>
-            {!isOperator && (
+            {!isAdmin && (
               <p className="text-[11px] text-amber-400">
-                Operator sign-in is required to rotate the ESP32 device key.
+                Administrator (ADMIN) sign-in is required to rotate the ESP32 device key.
               </p>
             )}
           </div>

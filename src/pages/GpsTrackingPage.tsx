@@ -12,7 +12,7 @@ const DEMO_COORDINATES = {
 export const GpsTrackingPage: React.FC = () => {
   const { snapshot } = useSafeRoute();
   const [copied, setCopied] = useState(false);
-  const [demoFallbackEnabled, setDemoFallbackEnabled] = useState(true);
+  const [demoFallbackEnabled, setDemoFallbackEnabled] = useState(false);
 
   if (!snapshot) return null;
 

@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useSafeRoute } from '../context/SafeRouteContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import type { OperatorSummary, SystemSettings } from '../types/telemetry';
+import type { AccountRole, OperatorSummary, SystemSettings } from '../types/telemetry';
 
 export const SettingsPage: React.FC = () => {
   const {
@@ -47,7 +47,7 @@ export const SettingsPage: React.FC = () => {
   const [opEmail, setOpEmail] = useState('');
   const [opPasscode, setOpPasscode] = useState('');
   const [opShowPasscode, setOpShowPasscode] = useState(false);
-  const [opRole, setOpRole] = useState<'operator' | 'user'>('user');
+  const [opRole, setOpRole] = useState<AccountRole>('user');
   const [opError, setOpError] = useState<string | null>(null);
   const [opSaving, setOpSaving] = useState(false);
 
@@ -67,8 +67,9 @@ export const SettingsPage: React.FC = () => {
 
   if (!snapshot || !form) return null;
 
-  const isOperator = authStatus?.role === 'operator';
-  const isSignedInUser = authStatus?.authenticated && authStatus?.role === 'user';
+  const isAdmin = authStatus?.role === 'admin';
+  const isSignedInCanUpgrade =
+    authStatus?.authenticated && authStatus?.role !== 'admin';
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -162,11 +163,13 @@ export const SettingsPage: React.FC = () => {
   };
 
   const storageLabel =
-    authStatus?.storageMode === 'REDIS_PERSISTENT'
-      ? 'Persistent Redis / Vercel KV Store'
-      : authStatus?.storageMode === 'EPHEMERAL_SERVERLESS'
-      ? 'Serverless Temporary Store (attach KV/Redis env vars for multi-instance persistence)'
-      : 'Local Server Data Store';
+    authStatus?.storageMode === 'SUPABASE_POSTGRES'
+      ? snapshot.databaseConnected
+        ? 'Supabase PostgreSQL (Connected)'
+        : 'Supabase PostgreSQL (Connection Error — check credentials & schema)'
+      : authStatus?.storageMode === 'UNCONFIGURED_VERCEL_DB'
+      ? 'Production Database Not Configured (Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY)'
+      : 'Local Server Data Store (Development)';
 
   return (
     <div className="max-w-4xl space-y-6">
@@ -177,9 +180,9 @@ export const SettingsPage: React.FC = () => {
               <Settings className="w-4 h-4 text-sky-400" />
               <h2 className="text-base font-semibold text-white">Vehicle &amp; Hardware Identity</h2>
             </div>
-            {!isOperator && (
+            {!isAdmin && (
               <span className="text-[11px] font-mono text-amber-400">
-                Operator permission required to modify settings
+                Administrator (ADMIN) permission required to modify system settings
               </span>
             )}
           </div>
@@ -285,7 +288,7 @@ export const SettingsPage: React.FC = () => {
             </div>
             <button
               type="submit"
-              disabled={!isOperator}
+              disabled={!isAdmin}
               className="px-5 py-2.5 bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold text-xs rounded-lg transition-colors flex items-center gap-1.5"
             >
               <Check className="w-4 h-4" />
@@ -302,10 +305,10 @@ export const SettingsPage: React.FC = () => {
             <Users className="w-4 h-4 text-sky-400" />
             <div>
               <h3 className="text-base font-semibold text-white">
-                Users &amp; Operator Role Authorization
+                Users, Operators &amp; Admin Role Management
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Standard Users have read-only monitoring access; authorized Operators manage alerts and hardware.
+                USER accounts have view-only access; OPERATOR accounts manage alerts/contacts; ADMIN accounts control hardware settings and user roles.
               </p>
             </div>
           </div>
@@ -314,7 +317,11 @@ export const SettingsPage: React.FC = () => {
             Session Role:{' '}
             <span
               className={`font-semibold uppercase ${
-                isOperator ? 'text-sky-400' : 'text-amber-400'
+                authStatus?.role === 'admin'
+                  ? 'text-emerald-400'
+                  : authStatus?.role === 'operator'
+                  ? 'text-sky-400'
+                  : 'text-amber-400'
               }`}
             >
               {authStatus?.role ?? 'observer'}
@@ -326,25 +333,24 @@ export const SettingsPage: React.FC = () => {
           <Info className="w-4 h-4 text-sky-400 mt-0.5 shrink-0" />
           <div className="space-y-1">
             <div>
-              <strong className="text-slate-200">Account Storage:</strong> {storageLabel}
+              <strong className="text-slate-200">Database Storage:</strong> {storageLabel}
             </div>
             <div>
-              <strong className="text-slate-200">Roles:</strong>{' '}
-              <span className="text-sky-300">Operator</span> (manage emergency alerts, SOS,
-              contacts, thresholds, hardware settings, device keys &amp; user authorizations) ·{' '}
-              <span className="text-amber-300">User</span> (view dashboard, device status, GPS
-              location &amp; incident history).
+              <strong className="text-slate-200">3-Tier Permissions:</strong>{' '}
+              <span className="text-emerald-300">ADMIN</span> (full system settings, key rotation &amp; user role management) ·{' '}
+              <span className="text-sky-300">OPERATOR</span> (emergency alerts, SOS, contacts &amp; thresholds) ·{' '}
+              <span className="text-amber-300">USER</span> (view dashboard, telemetry, GPS &amp; incident history).
             </div>
           </div>
         </div>
 
-        {!isOperator ? (
+        {!isAdmin ? (
           <div className="space-y-4">
             <div className="p-4 rounded-lg bg-[#070B15] border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="text-xs text-slate-300">
                 {authStatus?.authenticated
-                  ? `Signed in as ${authStatus.operatorEmail} (${authStatus.role.toUpperCase()}). Your account can view telemetry, GPS tracking, and incident history. Operator authorization is required to manage alerts or modify settings.`
-                  : 'Sign in with an Operator account (or register and get authorized by an Operator) to manage alerts and hardware settings.'}
+                  ? `Signed in as ${authStatus.operatorEmail} (${authStatus.role.toUpperCase()}). Administrator (ADMIN) permissions are required to modify hardware settings or manage user roles.`
+                  : 'Sign in with an Administrator account to manage system settings and user authorizations.'}
               </div>
               {!authStatus?.authenticated && (
                 <button
@@ -357,26 +363,26 @@ export const SettingsPage: React.FC = () => {
               )}
             </div>
 
-            {isSignedInUser && (
+            {isSignedInCanUpgrade && (
               <form
                 onSubmit={handleUpgradeSubmit}
                 className="p-4 rounded-lg bg-[#070B15] border border-slate-800 space-y-3"
               >
                 <div className="text-xs font-semibold text-white flex items-center gap-1.5">
                   <KeyRound className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Authorize This Account as Operator</span>
+                  <span>Authorize Account with Server Code</span>
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  {authStatus?.envOperatorSecretConfigured
-                    ? 'Enter the server-configured Operator Authorization Code, or ask an existing Operator to promote your account.'
-                    : 'Ask an existing Operator to promote your email in Settings, or configure SAFEROUTE_OPERATOR_SECRET in server environment variables.'}
+                  {authStatus?.envOperatorSecretConfigured || authStatus?.envAdminSecretConfigured
+                    ? 'Enter your server-configured Operator or Admin authorization code, or ask an existing Administrator to promote your account.'
+                    : 'Ask an existing Administrator to promote your email in Settings, or configure SAFEROUTE_OPERATOR_SECRET / SAFEROUTE_ADMIN_SECRET in server environment variables.'}
                 </p>
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                   <input
                     type="password"
                     value={upgradeCode}
                     onChange={(e) => setUpgradeCode(e.target.value)}
-                    placeholder="Enter Operator Authorization Code"
+                    placeholder="Enter Operator or Admin Authorization Code"
                     className="flex-1 px-3 py-2 bg-[#060A13] border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-sky-400"
                   />
                   <button
@@ -384,7 +390,7 @@ export const SettingsPage: React.FC = () => {
                     disabled={upgradeBusy}
                     className="px-4 py-2 text-xs font-semibold bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 rounded-lg shrink-0"
                   >
-                    {upgradeBusy ? 'Verifying...' : 'Authorize Operator'}
+                    {upgradeBusy ? 'Verifying...' : 'Verify Code'}
                   </button>
                 </div>
                 {upgradeError && <div className="text-xs text-red-400">{upgradeError}</div>}
@@ -437,7 +443,9 @@ export const SettingsPage: React.FC = () => {
                           <div className="flex items-center gap-1.5">
                             <span
                               className={`text-[11px] font-mono font-semibold uppercase px-2 py-0.5 rounded border ${
-                                op.role === 'operator'
+                                op.role === 'admin'
+                                  ? 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10'
+                                  : op.role === 'operator'
                                   ? 'text-sky-300 border-sky-500/40 bg-sky-500/10'
                                   : 'text-amber-300 border-amber-500/40 bg-amber-500/10'
                               }`}
@@ -457,18 +465,21 @@ export const SettingsPage: React.FC = () => {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <button
-                            type="button"
+                          <select
+                            aria-label={`Change role for ${op.email}`}
                             disabled={isSelf}
-                            onClick={() =>
+                            value={op.role}
+                            onChange={(e) =>
                               updateOperatorAccount(op.id, {
-                                role: op.role === 'operator' ? 'user' : 'operator',
+                                role: e.target.value as AccountRole,
                               })
                             }
-                            className="px-2.5 py-1 text-[11px] font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 rounded-md"
+                            className="px-2 py-1 text-[11px] font-medium bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 rounded-md border border-slate-700"
                           >
-                            {op.role === 'operator' ? 'Demote to User' : 'Authorize as Operator'}
-                          </button>
+                            <option value="user">Role: USER</option>
+                            <option value="operator">Role: OPERATOR</option>
+                            <option value="admin">Role: ADMIN</option>
+                          </select>
 
                           <button
                             type="button"
@@ -554,7 +565,7 @@ export const SettingsPage: React.FC = () => {
             >
               <div className="flex items-center gap-2 text-sm font-semibold text-white">
                 <UserPlus className="w-4 h-4 text-sky-400" />
-                <span>Create User or Operator</span>
+                <span>Create Account (User / Operator / Admin)</span>
               </div>
 
               <div>
@@ -608,11 +619,12 @@ export const SettingsPage: React.FC = () => {
                 <label className="block text-xs text-slate-300 mb-1">Account Role</label>
                 <select
                   value={opRole}
-                  onChange={(e) => setOpRole(e.target.value === 'operator' ? 'operator' : 'user')}
+                  onChange={(e) => setOpRole(e.target.value as AccountRole)}
                   className="w-full px-3 py-2 bg-[#060A13] border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-sky-400"
                 >
-                  <option value="user">User — Read-Only Dashboard, GPS &amp; History</option>
-                  <option value="operator">Operator — Alerts, Hardware &amp; Access Control</option>
+                  <option value="user">USER — View Dashboard, Telemetry, GPS &amp; History</option>
+                  <option value="operator">OPERATOR — Manage Alerts, SOS, Contacts &amp; Thresholds</option>
+                  <option value="admin">ADMIN — Full Hardware Settings, Keys &amp; User Roles</option>
                 </select>
               </div>
 

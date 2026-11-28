@@ -289,13 +289,15 @@ export interface ActiveCountdown {
   explanation: string;
 }
 
-export type OperatorRole = 'operator' | 'user' | 'observer';
+export type AccountRole = 'admin' | 'operator' | 'user';
+export type OperatorRole = AccountRole | 'observer';
+export type StorageMode = 'SUPABASE_POSTGRES' | 'LOCAL_FILE' | 'UNCONFIGURED_VERCEL_DB';
 
 export interface OperatorSummary {
   id: string;
   name: string;
   email: string;
-  role: 'operator' | 'user';
+  role: AccountRole;
   active: boolean;
   createdAt: string;
   lastLoginAt: string | null;
@@ -306,17 +308,23 @@ export interface AuthStatus {
   needsSetup: boolean;
   envPasscodeConfigured: boolean;
   envOperatorSecretConfigured: boolean;
+  envAdminSecretConfigured: boolean;
   authMode: 'SELF_REGISTRATION' | 'ENV_OPERATOR_GUARDED';
-  storageMode: 'REDIS_PERSISTENT' | 'LOCAL_FILE' | 'EPHEMERAL_SERVERLESS';
+  storageMode: StorageMode;
+  databaseConnected: boolean;
   operatorEmail: string | null;
   operatorName: string | null;
   role: OperatorRole;
   registeredUserCount: number;
   registeredOperatorCount: number;
+  registeredAdminCount: number;
 }
 
 export interface AppStateSnapshot {
   serverTime: string;
+  databaseConnected: boolean;
+  storageMode: StorageMode;
+  databaseError?: string | null;
   connectionStatus: ConnectionStatus;
   hardwareConnectionLabel: HardwareConnectionLabel;
   hardwareConnected: boolean;

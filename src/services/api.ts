@@ -1,14 +1,17 @@
 import type {
+  AccountRole,
   AppStateSnapshot,
   AuthStatus,
   DetectionThresholds,
   EmergencyContact,
+  IncidentRecord,
   OperatorRole,
   OperatorSummary,
   SystemSettings,
 } from '../types/telemetry';
 
 export const API_ENDPOINTS = {
+  health: '/api/health',
   authStatus: '/api/auth/status',
   authRegister: '/api/auth/register',
   authSetup: '/api/auth/setup',
@@ -18,6 +21,9 @@ export const API_ENDPOINTS = {
   operators: '/api/operators',
   state: '/api/state',
   telemetry: '/api/telemetry',
+  telemetryLatest: '/api/telemetry/latest',
+  telemetryHistory: '/api/telemetry/history',
+  alerts: '/api/alerts',
   hardwareTelemetry: '/api/hardware/telemetry',
   hardwareEvent: '/api/hardware/event',
   hardwareGps: '/api/hardware/gps',
@@ -171,7 +177,7 @@ export const safeRouteApi = {
 
   async createOperator(
     token: string | null,
-    payload: { name: string; email: string; passcode: string; role: 'operator' | 'user' }
+    payload: { name: string; email: string; passcode: string; role: AccountRole }
   ) {
     return requestJson<{ operator: OperatorSummary }>(API_ENDPOINTS.operators, {
       method: 'POST',
@@ -183,7 +189,7 @@ export const safeRouteApi = {
   async updateOperator(
     token: string | null,
     id: string,
-    patch: { name?: string; role?: 'operator' | 'user'; active?: boolean; passcode?: string }
+    patch: { name?: string; role?: AccountRole; active?: boolean; passcode?: string }
   ) {
     return requestJson<{ operator: OperatorSummary }>(
       `${API_ENDPOINTS.operators}/${encodeURIComponent(id)}`,
@@ -205,6 +211,37 @@ export const safeRouteApi = {
   async getState(): Promise<AppStateSnapshot> {
     return requestJson<AppStateSnapshot>(API_ENDPOINTS.state, {
       headers: { Accept: 'application/json' },
+    });
+  },
+
+  async getLatestTelemetry() {
+    return requestJson<{ ok: boolean; databaseConnected: boolean; latest: Record<string, unknown> | null }>(
+      API_ENDPOINTS.telemetryLatest,
+      { headers: { Accept: 'application/json' } }
+    );
+  },
+
+  async getTelemetryHistory(limit = 100, source?: 'esp32' | 'bench-sim') {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (source) qs.set('source', source);
+    return requestJson<{ ok: boolean; count: number; records: Record<string, unknown>[] }>(
+      `${API_ENDPOINTS.telemetryHistory}?${qs.toString()}`,
+      { headers: { Accept: 'application/json' } }
+    );
+  },
+
+  async getAlerts(limit = 100) {
+    return requestJson<{ ok: boolean; count: number; alerts: IncidentRecord[] }>(
+      `${API_ENDPOINTS.alerts}?limit=${limit}`,
+      { headers: { Accept: 'application/json' } }
+    );
+  },
+
+  async createAlert(token: string | null, payload: Record<string, unknown>) {
+    return requestJson<{ ok: boolean; alert: IncidentRecord }>(API_ENDPOINTS.alerts, {
+      method: 'POST',
+      headers: buildHeaders(token),
+      body: JSON.stringify(payload),
     });
   },
 

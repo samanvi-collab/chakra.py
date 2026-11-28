@@ -134,7 +134,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
               {authStatus?.authenticated && (
                 <span
                   className={`text-[10px] font-mono uppercase ${
-                    authStatus.role === 'operator' ? 'text-sky-400' : 'text-amber-400'
+                    authStatus.role === 'admin'
+                      ? 'text-emerald-400'
+                      : authStatus.role === 'operator'
+                      ? 'text-sky-400'
+                      : 'text-amber-400'
                   }`}
                 >
                   {authStatus.role}

@@ -201,17 +201,17 @@ export const LandingPage: React.FC = () => {
                   <div>
                     <h2 className="text-lg font-semibold text-white">
                       {isSetupAction
-                        ? 'Initialize Primary Operator'
+                        ? 'Initialize Primary Administrator'
                         : authTab === 'register'
                         ? 'Create SafeRoute Account'
                         : 'SafeRoute Console Sign In'}
                     </h2>
                     <p className="text-xs text-slate-400 mt-1">
                       {isSetupAction
-                        ? 'Create the first Operator account to enable SOS dispatch and hardware settings.'
+                        ? 'Create the first ADMIN account to manage system settings, hardware keys, and user roles.'
                         : authTab === 'register'
-                        ? 'Register with any valid email for User viewing access, or authorize as an Operator.'
-                        : 'Sign in with your registered User or Operator credentials.'}
+                        ? 'Register with any valid email for User viewing access, or authorize with a server code.'
+                        : 'Sign in with your registered User, Operator, or Admin credentials.'}
                     </p>
                   </div>
                   <Lock className="w-5 h-5 text-sky-400 shrink-0" />
@@ -232,7 +232,7 @@ export const LandingPage: React.FC = () => {
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    {needsSetup ? 'Initialize Operator' : 'Sign In'}
+                    {needsSetup ? 'Initialize Admin' : 'Sign In'}
                   </button>
                   <button
                     type="button"

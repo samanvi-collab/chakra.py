@@ -77,6 +77,17 @@ export const OverviewPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {!snapshot.databaseConnected && (
+        <div className="p-3.5 rounded-xl bg-red-950/45 border border-red-500/50 text-xs text-red-200 flex items-center gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+          <span>
+            <strong>Persistent Database Not Connected ({snapshot.storageMode.replace(/_/g, ' ')}):</strong>{' '}
+            {snapshot.databaseError ||
+              'Configure SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in your environment variables so telemetry, alerts, and user accounts persist.'}
+          </span>
+        </div>
+      )}
+
       {loadError && (
         <div className="p-3.5 rounded-xl bg-red-950/40 border border-red-500/40 text-xs text-red-200 flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
