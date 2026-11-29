@@ -1,0 +1,13 @@
+# Exclude local laptop Arduino USB-Serial bridge from Vercel deployments
+bridge/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Exclude local runtime/dev files and database setup SQL
+data/
+supabase/
+.env
+.env.*
+!.env.example

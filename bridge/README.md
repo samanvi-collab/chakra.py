@@ -4,9 +4,10 @@ Arduino UNO R3 does not have built-in Wi-Fi, so this Python bridge runs on the c
 
 ## 1. Install Dependencies
 
+Install the two Python packages directly on your laptop (no `requirements.txt` file is kept in the repository so cloud hosting platforms like Vercel do not misdetect the project as a Python web app):
+
 ```bash
-cd bridge
-pip install -r requirements.txt
+pip install pyserial requests
 ```
 
 ## 2. Configure Credentials
