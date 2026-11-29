@@ -36,6 +36,7 @@ export const IncidentHistoryPage: React.FC = () => {
       'ID',
       'Timestamp',
       'DataSource',
+      'TestMode',
       'AlertState',
       'Classification',
       'TriggerReason',
@@ -53,6 +54,7 @@ export const IncidentHistoryPage: React.FC = () => {
       i.id,
       i.timestamp,
       i.dataSource,
+      i.testMode ? 'TEST' : 'LIVE',
       i.alertState,
       i.classification,
       `"${i.triggerReason.replace(/"/g, '""')}"`,
@@ -180,17 +182,30 @@ export const IncidentHistoryPage: React.FC = () => {
                       {inc.id}
                     </td>
                     <td className="py-3 px-4 font-mono whitespace-nowrap">
-                      <span
-                        className={
-                          inc.dataSource === 'ARDUINO_HARDWARE'
-                            ? 'text-emerald-400 font-semibold'
-                            : 'text-amber-400 font-semibold'
-                        }
-                      >
-                        {inc.dataSource === 'ARDUINO_HARDWARE'
-                          ? 'ARDUINO HARDWARE'
-                          : 'DEMO SIMULATION'}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={
+                            inc.dataSource === 'ARDUINO_HARDWARE'
+                              ? 'text-emerald-400 font-semibold'
+                              : 'text-amber-400 font-semibold'
+                          }
+                        >
+                          {inc.dataSource === 'ARDUINO_HARDWARE'
+                            ? 'ARDUINO HARDWARE'
+                            : 'DEMO SIMULATION'}
+                        </span>
+                        {inc.testMode ? (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                            TEST
+                          </span>
+                        ) : (
+                          inc.dataSource === 'ARDUINO_HARDWARE' && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/40">
+                              LIVE
+                            </span>
+                          )
+                        )}
+                      </div>
                     </td>
                     <td className="py-3 px-4 font-mono text-slate-400 whitespace-nowrap">
                       {new Date(inc.timestamp).toLocaleString()}
@@ -198,7 +213,9 @@ export const IncidentHistoryPage: React.FC = () => {
                     <td className="py-3 px-4 font-mono whitespace-nowrap">
                       <span
                         className={
-                          inc.alertState === 'EMERGENCY_ALERT_SENT'
+                          inc.classification === 'TEST_EVENT'
+                            ? 'text-amber-300 font-semibold'
+                            : inc.alertState === 'EMERGENCY_ALERT_SENT'
                             ? 'text-red-400 font-semibold'
                             : inc.alertState === 'POSSIBLE_ACCIDENT'
                             ? 'text-orange-400 font-semibold'
@@ -256,9 +273,20 @@ export const IncidentHistoryPage: React.FC = () => {
           <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-[#0C1322] border border-slate-700 rounded-xl shadow-2xl">
             <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between sticky top-0 bg-[#0C1322]">
               <div>
-                <h3 className="text-base font-semibold text-white font-mono">
-                  Incident {selectedIncident.id}
-                </h3>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base font-semibold text-white font-mono">
+                    Incident {selectedIncident.id}
+                  </h3>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                      selectedIncident.testMode
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                        : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'
+                    }`}
+                  >
+                    {selectedIncident.testMode ? 'TEST' : 'LIVE'}
+                  </span>
+                </div>
                 <p className="text-xs text-slate-400">
                   {new Date(selectedIncident.timestamp).toLocaleString()} ·{' '}
                   {selectedIncident.classification.replace(/_/g, ' ')}

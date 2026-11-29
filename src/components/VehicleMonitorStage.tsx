@@ -192,6 +192,22 @@ export const VehicleMonitorStage: React.FC = () => {
                   : 'WAITING FOR DATA'}{' '}
                 ({device.id})
               </span>
+              {currentTelemetry?.source === 'arduino' && (
+                <>
+                  <span className="text-slate-600" aria-hidden="true">
+                    ·
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[11px] font-mono font-bold ${
+                      currentTelemetry.testMode
+                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                        : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'
+                    }`}
+                  >
+                    {currentTelemetry.testMode ? 'TEST' : 'LIVE'}
+                  </span>
+                </>
+              )}
               {snapshot.demoModeActive && (
                 <>
                   <span className="text-slate-600" aria-hidden="true">
@@ -204,7 +220,9 @@ export const VehicleMonitorStage: React.FC = () => {
               )}
             </div>
             <h2 className="text-base sm:text-lg font-semibold text-white mt-0.5">
-              {cfg.headline}
+              {latestAnalysis?.classification === 'TEST_EVENT'
+                ? 'TEST EVENT — Emergency Dispatch Suppressed (testMode=true)'
+                : cfg.headline}
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
               {latestAnalysis ? latestAnalysis.explanation : cfg.description}
@@ -260,6 +278,16 @@ export const VehicleMonitorStage: React.FC = () => {
       <div className="grid grid-cols-1 xl:grid-cols-12">
         {/* Left: Interactive CAD Vehicle Schematic */}
         <div className="xl:col-span-8 p-5 sm:p-6 relative bg-[#070B15] flex flex-col justify-between min-h-[360px]">
+          {currentTelemetry?.mpu6050?.mpuReady === false && (
+            <div className="mb-3 p-2.5 rounded-lg bg-red-950/50 border border-red-500/50 flex items-center gap-2 text-xs text-red-200">
+              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+              <span>
+                <strong>MPU6050 Sensor Warning:</strong> Arduino reported{' '}
+                <code className="font-mono">mpuReady: false</code>. Inertial readings are unavailable.
+              </span>
+            </div>
+          )}
+
           {/* Telemetry Top Overlay */}
           <div className="flex flex-wrap items-center justify-between gap-3 text-xs font-mono text-slate-400">
             <div className="flex items-center gap-2">
@@ -269,6 +297,9 @@ export const VehicleMonitorStage: React.FC = () => {
               <span>{device.vehiclePlate}</span>
             </div>
             <div className="flex items-center gap-4">
+              <span>
+                Tilt: {isOffline ? '--' : `${(currentTelemetry?.mpu6050.tiltAngle ?? Math.max(Math.abs(pitch), Math.abs(roll))).toFixed(1)}°`}
+              </span>
               <span>Pitch: {isOffline ? '--' : `${pitch.toFixed(1)}°`}</span>
               <span>Roll: {isOffline ? '--' : `${roll.toFixed(1)}°`}</span>
               <span>
@@ -276,7 +307,7 @@ export const VehicleMonitorStage: React.FC = () => {
                   ? snapshot.demoModeActive
                     ? 'GPS AVAILABLE (DEMO)'
                     : 'GPS AVAILABLE'
-                  : 'GPS UNAVAILABLE'}
+                  : 'No GPS fix'}
               </span>
             </div>
           </div>
@@ -673,7 +704,15 @@ export const VehicleMonitorStage: React.FC = () => {
                   currentTelemetry.gps.latitude !== null &&
                   currentTelemetry.gps.longitude !== null
                     ? `${currentTelemetry.gps.latitude.toFixed(5)}, ${currentTelemetry.gps.longitude.toFixed(5)}`
-                    : 'Awaiting GPS Fix'}
+                    : 'No GPS fix'}
+                </span>
+              </div>
+              <div className="py-3 flex items-center justify-between">
+                <span className="text-xs text-slate-400">Last Packet</span>
+                <span className="text-xs font-mono text-slate-300">
+                  {snapshot.lastTelemetryAt
+                    ? new Date(snapshot.lastTelemetryAt).toLocaleTimeString()
+                    : 'Never'}
                 </span>
               </div>
             </div>

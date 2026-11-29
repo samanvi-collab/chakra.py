@@ -95,14 +95,14 @@ export const GpsTrackingPage: React.FC = () => {
                   ? currentTelemetry?.source === 'arduino'
                     ? `GPS AVAILABLE (${gps?.fixType.replace('_', ' ')})`
                     : `GPS AVAILABLE (DEMO SIMULATED)`
-                  : 'GPS UNAVAILABLE'}
+                  : 'No GPS fix'}
               </span>
             </div>
 
             {!hasLiveGps && (
               <div className="p-3 rounded-lg bg-amber-950/30 border border-amber-700/40 space-y-2">
                 <div className="text-xs font-medium text-amber-200">
-                  Actual NEO-6M GPS data is currently unavailable
+                  No GPS fix — NEO-6M coordinates unavailable
                 </div>
                 <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
                   <input

@@ -107,6 +107,16 @@ export const OverviewPage: React.FC = () => {
         </div>
       )}
 
+      {currentTelemetry?.mpu6050?.mpuReady === false && (
+        <div className="p-3.5 rounded-xl bg-red-950/50 border border-red-500/60 flex items-center gap-2.5 text-xs text-red-200">
+          <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+          <span>
+            <strong>MPU6050 IMU WARNING:</strong> Hardware reported{' '}
+            <code className="font-mono">mpuReady: false</code>. Check I2C wiring (Pins A4/A5) on Arduino UNO.
+          </span>
+        </div>
+      )}
+
       {demoModeActive && (
         <div className="p-3.5 rounded-xl bg-amber-950/35 border border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 text-xs text-amber-200">
@@ -193,14 +203,14 @@ export const OverviewPage: React.FC = () => {
                 : 'text-slate-300'
             }`}
           >
-            {gpsAvailable ? 'GPS AVAILABLE' : 'GPS UNAVAILABLE'}
+            {gpsAvailable ? 'GPS AVAILABLE' : 'No GPS fix'}
           </div>
           <div className="mt-1 text-[11px] text-slate-500 font-mono truncate">
             {gpsAvailable && gps && gps.latitude !== null && gps.longitude !== null
               ? `${gps.latitude.toFixed(4)}, ${gps.longitude.toFixed(4)} (${
                   demoModeActive ? 'DEMO' : `${gps.satellites} sats`
                 })`
-              : 'NEO-6M awaiting signal'}
+              : 'NEO-6M awaiting fix'}
           </div>
         </div>
 
@@ -246,6 +256,17 @@ export const OverviewPage: React.FC = () => {
               <h3 className="text-sm font-semibold text-white">
                 Current Hardware Sensor Readings
               </h3>
+              {currentTelemetry?.source === 'arduino' && (
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[11px] font-mono font-bold ${
+                    currentTelemetry.testMode
+                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                      : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'
+                  }`}
+                >
+                  {currentTelemetry.testMode ? 'TEST' : 'LIVE'}
+                </span>
+              )}
               {demoModeActive && (
                 <span className="text-[11px] font-mono text-amber-400">(DEMO SIMULATED)</span>
               )}
@@ -411,6 +432,17 @@ export const OverviewPage: React.FC = () => {
                         >
                           [{inc.dataSource === 'ARDUINO_HARDWARE' ? 'ARDUINO' : 'DEMO'}]
                         </span>
+                        {inc.testMode ? (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">
+                            TEST
+                          </span>
+                        ) : (
+                          inc.dataSource === 'ARDUINO_HARDWARE' && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 font-bold">
+                              LIVE
+                            </span>
+                          )
+                        )}
                         <span className="text-slate-500">
                           {new Date(inc.timestamp).toLocaleTimeString()}
                         </span>

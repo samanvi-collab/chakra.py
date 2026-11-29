@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Activity,
+  AlertTriangle,
   Clock,
   FlaskConical,
   MapPin,
@@ -79,6 +80,16 @@ export const LiveMonitoringPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {mpu?.mpuReady === false && (
+        <div className="p-3.5 rounded-xl bg-red-950/50 border border-red-500/60 flex items-center gap-2.5 text-xs text-red-200">
+          <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+          <span>
+            <strong>MPU6050 Sensor Warning:</strong> Arduino reported{' '}
+            <code className="font-mono">mpuReady: false</code>. Verify I2C connection on pins A4/A5.
+          </span>
+        </div>
+      )}
+
       {/* Stream Status Header */}
       <div className="bg-[#0C1322] border border-slate-800 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
@@ -111,6 +122,17 @@ export const LiveMonitoringPage: React.FC = () => {
               >
                 [{connLabelText}]
               </span>
+              {currentTelemetry?.source === 'arduino' && (
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[11px] font-mono font-bold ${
+                    currentTelemetry.testMode
+                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                      : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'
+                  }`}
+                >
+                  {currentTelemetry.testMode ? 'TEST' : 'LIVE'}
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
               {isOffline
@@ -172,13 +194,15 @@ export const LiveMonitoringPage: React.FC = () => {
           </div>
           <div className="text-lg font-bold font-mono text-white">
             {mpu && tiltMax !== null
-              ? `${tiltMax.toFixed(1)}° (P:${mpu.pitch.toFixed(1)}° / R:${mpu.roll.toFixed(1)}°)`
+              ? `${(mpu.tiltAngle ?? tiltMax).toFixed(1)}° (P:${mpu.pitch.toFixed(1)}° / R:${mpu.roll.toFixed(1)}°)`
               : '--'}
           </div>
           <div className="text-[11px] font-mono text-slate-400">
             {mpu
-              ? `Gx: ${mpu.gx.toFixed(1)} · Gy: ${mpu.gy.toFixed(1)} · Gz: ${mpu.gz.toFixed(1)} °/s`
-              : 'Awaiting gyroX / gyroY / gyroZ'}
+              ? mpu.mpuReady === false
+                ? 'MPU6050 NOT READY (mpuReady: false)'
+                : `Gyro ${mpu.gx.toFixed(1)}/${mpu.gy.toFixed(1)}/${mpu.gz.toFixed(1)} °/s`
+              : 'Awaiting MPU6050 readings'}
           </div>
         </div>
 
@@ -199,9 +223,9 @@ export const LiveMonitoringPage: React.FC = () => {
           </div>
           <div className="text-[11px] font-mono text-slate-400">
             {sw
-              ? `Status: ${
-                  sw.triggered ? 'IMPACT VIBRATION ACTIVE' : 'QUIET / BASELINE'
-                } (${Math.round(sw.intensity)}%)`
+              ? `Live: ${sw.vibrationLive ? 'HIGH' : 'LOW'} · Recent (1.5s): ${
+                  sw.recentVibration ? 'YES' : 'NO'
+                }`
               : 'SW-420 pin D2 awaiting Arduino UNO'}
           </div>
         </div>
@@ -223,7 +247,7 @@ export const LiveMonitoringPage: React.FC = () => {
           >
             {gpsAvailable && gps && gps.latitude !== null && gps.longitude !== null
               ? `Lat ${gps.latitude.toFixed(6)}, Lng ${gps.longitude.toFixed(6)}`
-              : 'GPS Unavailable'}
+              : 'No GPS fix'}
           </div>
           <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
             <span className="truncate">
@@ -231,7 +255,7 @@ export const LiveMonitoringPage: React.FC = () => {
                 ? demoModeActive
                   ? 'Available (DEMO)'
                   : `Available · ${gps?.satellites ?? 0} sats`
-                : 'No valid NEO-6M fix'}
+                : `No GPS fix (${gps?.satellites ?? 0} sats)`}
             </span>
             <button
               type="button"
@@ -250,11 +274,15 @@ export const LiveMonitoringPage: React.FC = () => {
             <ShieldAlert className="w-4 h-4 text-sky-400" />
           </div>
           <div className={`text-base font-bold font-mono ${workflowColor}`}>
-            {workflowLabel}
+            {latestAnalysis?.classification === 'TEST_EVENT' ? 'TEST EVENT' : workflowLabel}
           </div>
           <div className="text-[11px] text-slate-400 truncate">
             {activeCountdown && workflowStatus === 'WARNING_COUNTDOWN'
               ? `Countdown active: ${activeCountdown.remainingSeconds}s remaining`
+              : currentTelemetry?.accidentConfirmed
+              ? 'ACCIDENT_CONFIRMED reported by Arduino UNO'
+              : currentTelemetry?.manualSOS
+              ? 'MANUAL_SOS reported by Arduino UNO'
               : latestAnalysis
               ? latestAnalysis.explanation
               : 'Normal baseline — awaiting sensor telemetry.'}

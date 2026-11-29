@@ -20,7 +20,8 @@ export type EventClassification =
   | 'ROAD_DISTURBANCE'
   | 'SUSPICIOUS_MOVEMENT'
   | 'POSSIBLE_ACCIDENT'
-  | 'CONFIRMED_EMERGENCY_ALERT';
+  | 'CONFIRMED_EMERGENCY_ALERT'
+  | 'TEST_EVENT';
 
 export type ConnectionStatus = 'DISCONNECTED' | 'SIMULATED' | 'CONNECTED';
 
@@ -54,11 +55,15 @@ export interface Mpu6050Reading {
   pitch: number; // degrees (-90 to 90)
   roll: number; // degrees (-180 to 180)
   yaw: number; // degrees (0 to 360)
+  tiltAngle: number; // degrees from Z axis
+  mpuReady: boolean;
   temperatureC: number;
 }
 
 export interface Sw420Reading {
   triggered: boolean;
+  vibrationLive: boolean;
+  recentVibration: boolean;
   intensity: number; // 0 to 100
   pulseCount: number;
 }
@@ -79,6 +84,7 @@ export interface Neo6mReading {
 export interface IoPeripheralState {
   buzzerActive: boolean;
   pushButtonPressed: boolean;
+  buttonPressed: boolean;
   serialPort: string;
   baudRate: number;
   bridgeName: string;
@@ -91,6 +97,11 @@ export interface SensorPacket {
   source: 'arduino' | 'bench-sim';
   deviceStatus: string;
   eventType: string;
+  testMode: boolean;
+  accidentWarning?: boolean;
+  accidentConfirmed?: boolean;
+  manualSOS?: boolean;
+  warningSecondsLeft?: number;
   mpu6050: Mpu6050Reading;
   sw420: Sw420Reading;
   gps: Neo6mReading;
@@ -208,6 +219,7 @@ export interface IncidentRecord {
   deviceId: string;
   vehicleLabel: string;
   dataSource: DataSourceKind;
+  testMode: boolean;
   deviceInfoSnapshot: {
     id: string;
     name: string;

@@ -75,6 +75,7 @@ const loginAttemptBuckets = new Map<string, { count: number; resetAt: number }>(
 
 const PRODUCTION_ORIGINS = [
   'https://chakra-py-qsxj.vercel.app',
+  'https://chakra-py-mhmd.vercel.app',
   'http://localhost:3000',
   'http://127.0.0.1:3000',
   'http://localhost:5173',
@@ -227,7 +228,7 @@ function createInitialDb(): PersistedDatabase {
           id: 'arduino',
           name: 'Arduino UNO R3 Controller',
           partNumber: 'Arduino UNO R3 (ATmega328P)',
-          interfaceBus: 'USB Serial (9600 bps) → Python Bridge',
+          interfaceBus: 'USB Serial (57600 bps) → Python Bridge',
           role: 'Main MCU & Sensor Acquisition Node',
           status: 'OFFLINE',
           available: false,
@@ -438,6 +439,7 @@ function normalizeDb(parsed: PersistedDatabase): PersistedDatabase {
         ? 'ARDUINO_HARDWARE'
         : inc.dataSource ??
           (inc.gpsSource === 'LIVE_NEO6M' ? 'ARDUINO_HARDWARE' : 'DEMO_SIMULATION'),
+    testMode: Boolean(inc.testMode ?? false),
     deviceInfoSnapshot: inc.deviceInfoSnapshot ?? {
       id: device.id,
       name: device.name,
@@ -570,23 +572,51 @@ let telemetryHistory: TelemetryHistoryPoint[] = [];
 let recentWindowPackets: { tsMs: number; packet: SensorPacket }[] = [];
 let gpsTrail: GpsBreadcrumb[] = [];
 let lastNonCriticalLoggedMs = 0;
+let prevTestEventActive = false;
 
 function normalizePacketIo(packet: SensorPacket | null): SensorPacket | null {
   if (!packet) return null;
   const legacyIo = packet.io as unknown as Record<string, unknown>;
+  const legacyMpu = packet.mpu6050 as unknown as Record<string, unknown>;
+  const legacySw = packet.sw420 as unknown as Record<string, unknown>;
+  const pitchVal = Number(legacyMpu?.pitch ?? 0);
+  const rollVal = Number(legacyMpu?.roll ?? 0);
   return {
     ...packet,
     source: (packet.source as string) === 'esp32' ? 'arduino' : packet.source,
+    testMode: Boolean((packet as unknown as Record<string, unknown>)?.testMode ?? false),
+    mpu6050: {
+      ...packet.mpu6050,
+      tiltAngle: Number.isFinite(Number(legacyMpu?.tiltAngle))
+        ? Number(legacyMpu.tiltAngle)
+        : Math.max(Math.abs(pitchVal), Math.abs(rollVal)),
+      mpuReady: legacyMpu?.mpuReady !== undefined ? Boolean(legacyMpu.mpuReady) : true,
+    },
+    sw420: {
+      ...packet.sw420,
+      vibrationLive:
+        legacySw?.vibrationLive !== undefined
+          ? Boolean(legacySw.vibrationLive)
+          : Boolean(legacySw?.triggered),
+      recentVibration:
+        legacySw?.recentVibration !== undefined
+          ? Boolean(legacySw.recentVibration)
+          : Boolean(legacySw?.triggered),
+    },
     io: {
       buzzerActive: Boolean(legacyIo?.buzzerActive),
       pushButtonPressed: Boolean(legacyIo?.pushButtonPressed),
+      buttonPressed:
+        legacyIo?.buttonPressed !== undefined
+          ? Boolean(legacyIo.buttonPressed)
+          : Boolean(legacyIo?.pushButtonPressed),
       serialPort:
         typeof legacyIo?.serialPort === 'string' && legacyIo.serialPort
           ? legacyIo.serialPort
           : packet.source === 'bench-sim'
           ? 'SIMULATED'
           : 'USB Serial',
-      baudRate: Number.isFinite(Number(legacyIo?.baudRate)) ? Number(legacyIo.baudRate) : 9600,
+      baudRate: Number.isFinite(Number(legacyIo?.baudRate)) ? Number(legacyIo.baudRate) : 57600,
       bridgeName:
         typeof legacyIo?.bridgeName === 'string' && legacyIo.bridgeName
           ? legacyIo.bridgeName
@@ -867,18 +897,20 @@ function computeStats() {
   return {
     totalIncidents: incidents.length,
     criticalAlertsSent: incidents.filter(
-      (i) => i.alertState === 'EMERGENCY_ALERT_SENT' || i.resolution === 'DISPATCHED'
+      (i) => !i.testMode && (i.alertState === 'EMERGENCY_ALERT_SENT' || i.resolution === 'DISPATCHED')
     ).length,
     cancelledFalseAlerts: incidents.filter(
       (i) =>
-        i.resolution === 'CANCELLED_BY_BUTTON' ||
-        i.resolution === 'CANCELLED_BY_OPERATOR' ||
-        i.cancellationStatus === 'CANCELLED_WARNING'
+        !i.testMode &&
+        (i.resolution === 'CANCELLED_BY_BUTTON' ||
+          i.resolution === 'CANCELLED_BY_OPERATOR' ||
+          i.cancellationStatus === 'CANCELLED_WARNING')
     ).length,
     warningsLogged: incidents.filter(
       (i) =>
         i.classification === 'ROAD_DISTURBANCE' ||
         i.classification === 'SUSPICIOUS_MOVEMENT' ||
+        i.classification === 'TEST_EVENT' ||
         i.alertState === 'WARNING'
     ).length,
     activeContactsCount: activeContacts.length,
@@ -919,6 +951,15 @@ function updateComponentsFromPacket(
         lastCheckedAt: now,
       };
     }
+    if (comp.id === 'mpu6050') {
+      const mpuReady = override ?? packet.mpu6050.mpuReady ?? true;
+      return {
+        ...comp,
+        status: mpuReady ? 'ONLINE' : 'FAULT',
+        available: mpuReady,
+        lastCheckedAt: now,
+      };
+    }
     const available = override ?? true;
     return {
       ...comp,
@@ -930,7 +971,10 @@ function updateComponentsFromPacket(
 
   const anyDegraded = db.device.components.some((c) => !c.available && c.id !== 'neo6m');
   db.device.healthSummary = anyDegraded ? 'DEGRADED' : 'HEALTHY';
-  db.device.lastTransmissionStatus = `USB SERIAL · PYTHON BRIDGE (${packet.eventType})`;
+  db.device.lastTransmissionStatus =
+    packet.mpu6050.mpuReady === false
+      ? 'MPU6050 FAULT · USB SERIAL'
+      : `USB SERIAL · PYTHON BRIDGE (${packet.eventType})`;
 }
 
 function dispatchEmergencyNotifications(incident: IncidentRecord): void {
@@ -1029,6 +1073,7 @@ function triggerEmergencyDispatch(
       deviceId: cur?.deviceId ?? db.device.id,
       vehicleLabel: db.device.vehicleLabel,
       dataSource: resolvedSource,
+      testMode: false,
       deviceInfoSnapshot: {
         id: cur?.deviceId ?? db.device.id,
         name: db.device.name,
@@ -1284,7 +1329,11 @@ function buildMultiSensorAnalysis(packet: SensorPacket): ClassificationAnalysis 
     telemetryHistory.length > 0 ? telemetryHistory[telemetryHistory.length - 1] : null;
   const deltaG = prevPoint ? Math.abs(packet.mpu6050.totalG - prevPoint.totalG) : 0;
 
-  const tiltMag = Math.max(Math.abs(packet.mpu6050.pitch), Math.abs(packet.mpu6050.roll));
+  const tiltMag = Math.max(
+    Math.abs(packet.mpu6050.pitch),
+    Math.abs(packet.mpu6050.roll),
+    Math.abs(packet.mpu6050.tiltAngle ?? 0)
+  );
   const gyroMag = Math.max(
     Math.abs(packet.mpu6050.gx),
     Math.abs(packet.mpu6050.gy),
@@ -1309,7 +1358,7 @@ function buildMultiSensorAnalysis(packet: SensorPacket): ClassificationAnalysis 
     ? `Severe vehicle rollover angle (${tiltMag.toFixed(1)}° ≥ ${t.rolloverTiltDeg}°, gyro ${gyroMag.toFixed(0)}°/s)`
     : moderateOrientation
     ? `Elevated tilt/rotation (${tiltMag.toFixed(1)}°, gyro ${gyroMag.toFixed(0)}°/s)`
-    : `Stable attitude (Pitch ${packet.mpu6050.pitch.toFixed(1)}°, Roll ${packet.mpu6050.roll.toFixed(1)}°)`;
+    : `Stable attitude (Tilt ${tiltMag.toFixed(1)}°, Pitch ${packet.mpu6050.pitch.toFixed(1)}°, Roll ${packet.mpu6050.roll.toFixed(1)}°)`;
 
   const severeVibration =
     packet.sw420.triggered || packet.sw420.intensity >= t.vibrationImpactThreshold;
@@ -1332,8 +1381,11 @@ function buildMultiSensorAnalysis(packet: SensorPacket): ClassificationAnalysis 
   );
   const windowHasRollover = recentWindowPackets.some(
     (p) =>
-      Math.max(Math.abs(p.packet.mpu6050.pitch), Math.abs(p.packet.mpu6050.roll)) >=
-      t.rolloverTiltDeg
+      Math.max(
+        Math.abs(p.packet.mpu6050.pitch),
+        Math.abs(p.packet.mpu6050.roll),
+        Math.abs(p.packet.mpu6050.tiltAngle ?? 0)
+      ) >= t.rolloverTiltDeg
   );
 
   const distinctDomainsInWindow = [
@@ -1386,16 +1438,35 @@ function buildMultiSensorAnalysis(packet: SensorPacket): ClassificationAnalysis 
   const onlyVibrationActive =
     impactVibration && !suddenAccelDecel && !unusualOrientation && !movementChangeDetected;
 
-  const explicitHardwareCrashEvent =
-    packet.eventType === 'POSSIBLE_ACCIDENT' || packet.eventType === 'ACCIDENT';
+  const testTriggerActive =
+    packet.testMode &&
+    Boolean(
+      packet.accidentWarning ||
+        packet.accidentConfirmed ||
+        packet.manualSOS ||
+        packet.eventType === 'TEST_EVENT'
+    );
 
-  const accidentCriteriaMet = explicitHardwareCrashEvent
-    ? !onlyVibrationActive
+  // Trust Arduino's hardware multi-sensor decision when testMode is false; never downgrade to ROAD_DISTURBANCE
+  const explicitHardwareCrashEvent =
+    !packet.testMode &&
+    (packet.eventType === 'POSSIBLE_ACCIDENT' || packet.eventType === 'ACCIDENT');
+
+  const accidentCriteriaMet = packet.testMode
+    ? false
+    : explicitHardwareCrashEvent
+    ? true
     : t.requireMultiSensorConfirm
     ? windowCorrelated && !onlyVibrationActive
     : (highAccelSpike || extremeOrientation) && !onlyVibrationActive;
 
-  if (accidentCriteriaMet) {
+  if (testTriggerActive) {
+    classification = 'TEST_EVENT';
+    label = 'TEST EVENT';
+    explanation = packet.manualSOS
+      ? 'Arduino UNO transmitted a Test SOS signal (testMode=true). Recorded for verification only — real emergency dispatch and notifications are disabled.'
+      : 'Arduino UNO transmitted a Test Warning signal (testMode=true). Recorded for verification only — real emergency countdown and notifications are disabled.';
+  } else if (accidentCriteriaMet) {
     classification = 'POSSIBLE_ACCIDENT';
     label = 'Possible accident';
     const reasons: string[] = [];
@@ -1403,7 +1474,7 @@ function buildMultiSensorAnalysis(packet: SensorPacket): ClassificationAnalysis 
     if (windowHasRollover) reasons.push('critical rollover tilt');
     if (windowHasImpactVib) reasons.push('SW-420 shock trigger');
     if (movementChangeDetected) reasons.push('post-impact vehicle arrest');
-    if (reasons.length === 0) reasons.push('hardware crash event signal');
+    if (reasons.length === 0) reasons.push('hardware multi-sensor crash event signal');
     explanation = `Classified as Possible Accident because ${reasons.join(', ')} occurred together inside the ${t.correlationWindowSec}s correlation window. Starting cancellation countdown so conscious drivers can abort false alerts.`;
   } else if (onlyVibrationActive) {
     classification = 'ROAD_DISTURBANCE';
@@ -1453,10 +1524,96 @@ function buildMultiSensorAnalysis(packet: SensorPacket): ClassificationAnalysis 
 
 function evaluateFusionEngine(packet: SensorPacket): IncidentRecord | null {
   const { mpu6050, sw420, gps } = packet;
-  const tiltMag = Math.max(Math.abs(mpu6050.pitch), Math.abs(mpu6050.roll));
+  const tiltMag = Math.max(
+    Math.abs(mpu6050.pitch),
+    Math.abs(mpu6050.roll),
+    Math.abs(mpu6050.tiltAngle ?? 0)
+  );
   const t = db.thresholds;
   const packetSource: DataSourceKind =
     packet.source === 'arduino' ? 'ARDUINO_HARDWARE' : 'DEMO_SIMULATION';
+
+  // Fail-safe testMode handling: never start a real emergency or dispatch notifications
+  if (packet.testMode) {
+    const testActive = Boolean(
+      packet.accidentWarning ||
+        packet.accidentConfirmed ||
+        packet.manualSOS ||
+        packet.eventType === 'TEST_EVENT'
+    );
+    const analysis = buildMultiSensorAnalysis(packet);
+    latestAnalysis = analysis;
+
+    if (testActive) {
+      const shouldRecordTestIncident = !prevTestEventActive;
+      prevTestEventActive = true;
+      if (shouldRecordTestIncident) {
+        const testIncident: IncidentRecord = {
+          id: `TST-${Date.now().toString(36).toUpperCase()}`,
+          timestamp: packet.timestamp,
+          deviceId: packet.deviceId,
+          vehicleLabel: db.device.vehicleLabel,
+          dataSource: packetSource,
+          testMode: true,
+          deviceInfoSnapshot: {
+            id: packet.deviceId,
+            name: db.device.name,
+            vehicleLabel: db.device.vehicleLabel,
+            vehiclePlate: db.device.vehiclePlate,
+            firmwareVersion: db.device.firmwareVersion,
+          },
+          alertState: 'WARNING',
+          classification: 'TEST_EVENT',
+          triggerReason: packet.manualSOS
+            ? `TEST EVENT: Manual SOS (${mpu6050.totalG.toFixed(2)}g, no dispatch)`
+            : `TEST EVENT: Accident Warning (${mpu6050.totalG.toFixed(2)}g, tilt ${tiltMag.toFixed(1)}°, no dispatch)`,
+          explanation: analysis.explanation,
+          peakGForce: Number(mpu6050.totalG.toFixed(2)),
+          tiltAngleDeg: Number(tiltMag.toFixed(1)),
+          vibrationIntensity: Math.round(sw420.intensity),
+          sensorReadings: {
+            ax: mpu6050.ax,
+            ay: mpu6050.ay,
+            az: mpu6050.az,
+            gx: mpu6050.gx,
+            gy: mpu6050.gy,
+            gz: mpu6050.gz,
+            totalG: mpu6050.totalG,
+            pitch: mpu6050.pitch,
+            roll: mpu6050.roll,
+            vibrationIntensity: sw420.intensity,
+            vibrationTriggered: sw420.triggered,
+            preSpeedKmh: analysis.signals.preIncidentSpeedKmh,
+            postSpeedKmh: analysis.signals.postIncidentSpeedKmh,
+          },
+          latitude: gps.fix ? gps.latitude : null,
+          longitude: gps.fix ? gps.longitude : null,
+          gpsSource:
+            gps.fix && gps.latitude !== null
+              ? packet.source === 'arduino'
+                ? 'LIVE_NEO6M'
+                : 'SIMULATED_DEMO'
+              : 'UNAVAILABLE',
+          resolution: 'WARNING_CLEARED',
+          cancellationStatus: 'N/A',
+          dispatchedContacts: [],
+          resolvedAt: packet.timestamp,
+          notes: 'TEST EVENT (testMode=true) — emergency dispatch suppressed.',
+        };
+        db.incidents.unshift(testIncident);
+        if (db.incidents.length > 200) {
+          db.incidents = db.incidents.slice(0, 200);
+        }
+        return testIncident;
+      }
+      return null;
+    }
+
+    prevTestEventActive = false;
+    return null;
+  }
+
+  prevTestEventActive = false;
 
   if (
     (packet.io.pushButtonPressed || packet.eventType === 'FALSE_ALERT_CANCELLED') &&
@@ -1530,6 +1687,7 @@ function evaluateFusionEngine(packet: SensorPacket): IncidentRecord | null {
       deviceId: packet.deviceId,
       vehicleLabel: db.device.vehicleLabel,
       dataSource: packetSource,
+      testMode: false,
       deviceInfoSnapshot: {
         id: packet.deviceId,
         name: db.device.name,
@@ -1591,6 +1749,7 @@ function evaluateFusionEngine(packet: SensorPacket): IncidentRecord | null {
         deviceId: packet.deviceId,
         vehicleLabel: db.device.vehicleLabel,
         dataSource: packetSource,
+        testMode: false,
         deviceInfoSnapshot: {
           id: packet.deviceId,
           name: db.device.name,
@@ -1694,8 +1853,6 @@ function normalizeIncomingTelemetry(
   const gpsObj = (body.gps as Record<string, unknown> | undefined) ?? {};
   const ioObj = (body.io as Record<string, unknown> | undefined) ?? {};
 
-  const usesShortAccelKeys =
-    body.accelX !== undefined || body.accelY !== undefined || body.accelZ !== undefined;
   const rawAx = clampNumber(
     body.accelX ?? body.accelerationX ?? body.ax ?? mpuObj.ax,
     -160,
@@ -1712,15 +1869,12 @@ function normalizeIncomingTelemetry(
     body.accelZ ?? body.accelerationZ ?? body.az ?? mpuObj.az,
     -160,
     160,
-    usesShortAccelKeys ? 9.81 : 1
+    1
   );
 
-  const rawAccelMag = Math.sqrt(rawAx * rawAx + rawAy * rawAy + rawAz * rawAz);
+  // Arduino values are natively in g; never divide by 9.80665 unless explicitly tagged m/s2
   const explicitUnit = String(body.accelUnit ?? '').toLowerCase();
-  const convertFromMps2 =
-    explicitUnit === 'm/s2' ||
-    explicitUnit === 'mps2' ||
-    (explicitUnit !== 'g' && usesShortAccelKeys && rawAccelMag > 6.5);
+  const convertFromMps2 = explicitUnit === 'm/s2' || explicitUnit === 'mps2';
 
   const ax = clampNumber(convertFromMps2 ? rawAx / 9.80665 : rawAx, -16, 16, 0);
   const ay = clampNumber(convertFromMps2 ? rawAy / 9.80665 : rawAy, -16, 16, 0);
@@ -1729,20 +1883,48 @@ function normalizeIncomingTelemetry(
   const gx = clampNumber(body.gyroX ?? body.gyroscopeX ?? body.gx ?? mpuObj.gx, -2000, 2000, 0);
   const gy = clampNumber(body.gyroY ?? body.gyroscopeY ?? body.gy ?? mpuObj.gy, -2000, 2000, 0);
   const gz = clampNumber(body.gyroZ ?? body.gyroscopeZ ?? body.gz ?? mpuObj.gz, -2000, 2000, 0);
-  const totalG = Number(Math.sqrt(ax * ax + ay * ay + az * az).toFixed(3));
 
-  const derivedPitch =
-    (Math.atan2(-ax, Math.sqrt(ay * ay + az * az) || 0.001) * 180) / Math.PI;
-  const derivedRoll = (Math.atan2(ay, az || 0.001) * 180) / Math.PI;
+  const computedTotalG = Number(Math.sqrt(ax * ax + ay * ay + az * az).toFixed(3));
+  const rawMag = body.accelerationMagnitude;
+  const totalG =
+    !convertFromMps2 &&
+    rawMag !== undefined &&
+    rawMag !== null &&
+    typeof rawMag !== 'boolean' &&
+    Number.isFinite(Number(rawMag)) &&
+    Number(rawMag) >= 0
+      ? Number(clampNumber(rawMag, 0, 32, computedTotalG).toFixed(3))
+      : computedTotalG;
+
+  // Use |az| in orientation derivation so inverted Z-axis mounting (-1g) does not wrap to ±180°
+  const absAz = Math.abs(az) > 0.001 ? Math.abs(az) : 0.001;
+  const derivedPitch = (Math.atan2(-ax, Math.sqrt(ay * ay + absAz * absAz)) * 180) / Math.PI;
+  const derivedRoll = (Math.atan2(ay, absAz) * 180) / Math.PI;
 
   const pitch = clampNumber(body.pitch ?? mpuObj.pitch, -90, 90, Number(derivedPitch.toFixed(1)));
   const roll = clampNumber(body.roll ?? mpuObj.roll, -180, 180, Number(derivedRoll.toFixed(1)));
   const yaw = clampNumber(body.yaw ?? mpuObj.yaw, 0, 360, 0);
+  const tiltAngle = Number(
+    clampNumber(
+      body.tiltAngle ?? mpuObj.tiltAngle,
+      0,
+      180,
+      Math.max(Math.abs(pitch), Math.abs(roll))
+    ).toFixed(2)
+  );
+  const mpuReady =
+    body.mpuReady !== undefined
+      ? Boolean(body.mpuReady)
+      : mpuObj.mpuReady !== undefined
+      ? Boolean(mpuObj.mpuReady)
+      : true;
   const temperatureC = clampNumber(body.temperatureC ?? mpuObj.temperatureC, -40, 105, 31.4);
 
-  const vibTriggered = Boolean(
+  const vibrationLive = Boolean(
     body.vibration ?? body.vibrationDetected ?? body.vibrationTriggered ?? swObj.triggered ?? false
   );
+  const recentVibration = Boolean(body.recentVibration ?? swObj.recentVibration ?? false);
+  const vibTriggered = vibrationLive || recentVibration;
   const vibIntensity = clampNumber(
     body.vibrationIntensity ?? swObj.intensity,
     0,
@@ -1774,20 +1956,42 @@ function normalizeIncomingTelemetry(
   const recordedIso = resolveIncomingTimestamp(body.timestamp);
   const deviceStatus = String(body.deviceStatus ?? (isSimulation ? 'SIMULATED' : 'ONLINE')).slice(0, 32);
 
-  const sos =
-    Boolean(body.sos) ||
-    body.buttonAction === 'sos' ||
-    String(body.eventType ?? '').toUpperCase() === 'MANUAL_SOS';
-  const cancelWarning =
-    Boolean(body.warningCancelled ?? body.cancelWarning) ||
-    body.buttonAction === 'cancel' ||
-    String(body.eventType ?? '').toUpperCase() === 'FALSE_ALERT_CANCELLED';
-  const accidentDetected =
-    Boolean(body.accidentDetected) ||
-    String(body.eventType ?? '').toUpperCase() === 'POSSIBLE_ACCIDENT' ||
-    String(body.eventType ?? '').toUpperCase() === 'ACCIDENT';
+  // Fail safe: default missing testMode to true for hardware telemetry packets
+  const testMode =
+    body.testMode !== undefined ? Boolean(body.testMode) : isSimulation ? false : true;
 
-  const eventType = sos
+  const accidentWarning = Boolean(body.accidentWarning ?? false);
+  const accidentConfirmed = Boolean(body.accidentConfirmed ?? false);
+  const manualSOS = Boolean(body.manualSOS ?? false);
+  const warningSecondsLeft =
+    body.warningSecondsLeft !== undefined && Number.isFinite(Number(body.warningSecondsLeft))
+      ? Math.max(0, Math.round(Number(body.warningSecondsLeft)))
+      : undefined;
+
+  const sos =
+    !testMode &&
+    (Boolean(body.sos) ||
+      manualSOS ||
+      body.buttonAction === 'sos' ||
+      String(body.eventType ?? '').toUpperCase() === 'MANUAL_SOS');
+  const cancelWarning =
+    !testMode &&
+    (Boolean(body.warningCancelled ?? body.cancelWarning) ||
+      body.buttonAction === 'cancel' ||
+      String(body.eventType ?? '').toUpperCase() === 'FALSE_ALERT_CANCELLED');
+  const accidentDetected =
+    !testMode &&
+    (Boolean(body.accidentDetected) ||
+      accidentWarning ||
+      accidentConfirmed ||
+      String(body.eventType ?? '').toUpperCase() === 'POSSIBLE_ACCIDENT' ||
+      String(body.eventType ?? '').toUpperCase() === 'ACCIDENT');
+
+  const eventType = testMode
+    ? accidentWarning || accidentConfirmed || manualSOS || String(body.eventType ?? '').toUpperCase() === 'TEST_EVENT'
+      ? 'TEST_EVENT'
+      : 'NORMAL'
+    : sos
     ? 'MANUAL_SOS'
     : cancelWarning
     ? 'FALSE_ALERT_CANCELLED'
@@ -1795,12 +1999,19 @@ function normalizeIncomingTelemetry(
     ? 'POSSIBLE_ACCIDENT'
     : String(body.eventType ?? 'NORMAL').slice(0, 40);
 
+  const buttonPressed = Boolean(body.buttonPressed ?? ioObj.buttonPressed ?? false);
+
   const packet: SensorPacket = {
     deviceId: String(body.deviceId || db.device.id).slice(0, 32),
     timestamp: recordedIso,
     source: isSimulation ? 'bench-sim' : 'arduino',
     deviceStatus,
     eventType,
+    testMode,
+    accidentWarning,
+    accidentConfirmed,
+    manualSOS,
+    warningSecondsLeft,
     mpu6050: {
       ax: Number(ax.toFixed(3)),
       ay: Number(ay.toFixed(3)),
@@ -1812,10 +2023,14 @@ function normalizeIncomingTelemetry(
       pitch,
       roll,
       yaw,
+      tiltAngle,
+      mpuReady,
       temperatureC,
     },
     sw420: {
       triggered: vibTriggered,
+      vibrationLive,
+      recentVibration,
       intensity: vibIntensity,
       pulseCount: vibPulses,
     },
@@ -1839,10 +2054,11 @@ function normalizeIncomingTelemetry(
       pushButtonPressed: Boolean(
         cancelWarning || body.pushButtonPressed || ioObj.pushButtonPressed || false
       ),
+      buttonPressed,
       serialPort: String(
         body.serialPort ?? ioObj.serialPort ?? (isSimulation ? 'SIMULATED' : 'USB Serial')
       ).slice(0, 64),
-      baudRate: clampNumber(body.baudRate ?? ioObj.baudRate, 1200, 921600, 9600),
+      baudRate: clampNumber(body.baudRate ?? ioObj.baudRate, 1200, 921600, 57600),
       bridgeName: String(
         body.bridge ?? ioObj.bridgeName ?? (isSimulation ? 'Browser Demo Simulator' : 'Laptop Python Bridge')
       ).slice(0, 64),
@@ -2638,6 +2854,8 @@ export function createSafeRouteApp(options?: {
       'accelerationX',
       'accelerationY',
       'accelerationZ',
+      'accelerationMagnitude',
+      'tiltAngle',
       'ax',
       'ay',
       'az',
@@ -2654,7 +2872,9 @@ export function createSafeRouteApp(options?: {
       'longitude',
       'lat',
       'lng',
+      'satellites',
       'speedKmh',
+      'warningSecondsLeft',
     ]);
     if (numericError) {
       res.status(400).json({ error: numericError });
@@ -2674,6 +2894,8 @@ export function createSafeRouteApp(options?: {
       recordId: storedRecord.id ?? null,
       recordedAt: packet.timestamp,
       deviceId: packet.deviceId,
+      testMode: packet.testMode,
+      mpuReady: packet.mpu6050.mpuReady,
       hardwareConnectionLabel: computeHardwareConnectionLabel(),
       alertState,
       workflowStatus: computeWorkflowStatus(),
@@ -2816,6 +3038,7 @@ export function createSafeRouteApp(options?: {
         deviceId: String(body.deviceId || db.device.id).slice(0, 32),
         vehicleLabel: db.device.vehicleLabel,
         dataSource,
+        testMode: Boolean(body.testMode ?? false),
         deviceInfoSnapshot: {
           id: String(body.deviceId || db.device.id).slice(0, 32),
           name: db.device.name,

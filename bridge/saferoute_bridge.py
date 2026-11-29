@@ -2,24 +2,26 @@
 """
 SafeRoute Laptop Python Bridge
 ==============================
-Reads single-line JSON telemetry from an Arduino UNO R3 over USB Serial (default 9600 baud)
+Reads single-line JSON telemetry from an Arduino UNO R3 over USB Serial (default 57600 baud)
 and forwards sensor telemetry, accident events, button cancellations, and manual SOS events
 to the SafeRoute backend over HTTPS.
 
 Architecture:
-  Arduino UNO R3 -> USB Serial (9600 baud) -> Laptop Python Bridge -> Wi-Fi HTTPS -> SafeRoute Backend
+  Arduino UNO R3 -> USB Serial (57600 baud) -> Laptop Python Bridge -> HTTPS -> SafeRoute Backend
 """
 
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import datetime
 import json
+import math
 import os
 import signal
 import sys
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Deque, Dict, Optional, Tuple
 
 import requests
 import serial
@@ -27,14 +29,11 @@ import serial.tools.list_ports
 
 DEFAULT_API_URL = os.getenv("SAFEROUTE_API_URL", "https://chakra-py-qsxj.vercel.app").rstrip("/")
 DEFAULT_DEVICE_KEY = os.getenv("SAFEROUTE_DEVICE_KEY", "")
-DEFAULT_BAUD_RATE = int(os.getenv("SAFEROUTE_BAUD_RATE", "9600"))
+DEFAULT_BAUD_RATE = int(os.getenv("SAFEROUTE_BAUD_RATE", "57600"))
 DEFAULT_SERIAL_PORT = os.getenv("SAFEROUTE_SERIAL_PORT", "")
 DEFAULT_DEVICE_ID = os.getenv("SAFEROUTE_DEVICE_ID", "SAFEROUTE_001")
 
-# Deduplication cooldowns (seconds)
-ACCIDENT_DEDUP_WINDOW_SEC = 18.0
-SOS_DEDUP_WINDOW_SEC = 18.0
-CANCEL_DEDUP_WINDOW_SEC = 5.0
+ACCEL_PEAK_WINDOW_SEC = 4.0
 
 
 def utc_now_iso() -> str:
@@ -61,6 +60,16 @@ def auto_detect_arduino_port() -> Optional[str]:
     return ports[0].device
 
 
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return default
+    return num if math.isfinite(num) else default
+
+
 class SafeRouteBridge:
     def __init__(
         self,
@@ -85,17 +94,17 @@ class SafeRouteBridge:
                 "Content-Type": "application/json",
                 "Accept": "application/json",
                 "x-device-key": self.device_key,
-                "User-Agent": "SafeRoute-Python-Bridge/2.1",
+                "User-Agent": "SafeRoute-Python-Bridge/2.2",
             }
         )
 
         self.running = True
-        self.last_accident_forwarded_at = 0.0
-        self.last_sos_forwarded_at = 0.0
-        self.last_cancel_forwarded_at = 0.0
-        self.prev_accident_flag = False
-        self.prev_sos_flag = False
+        self.prev_accident_active = False
+        self.prev_accident_warning = False
+        self.prev_sos_active = False
         self.prev_cancel_flag = False
+        # Sliding 4-second window: (monotonic_ts, magnitude_g, accelX, accelY, accelZ, tiltAngle)
+        self.accel_window: Deque[Tuple[float, float, float, float, float, Optional[float]]] = deque()
         self.serial_conn: Optional[serial.Serial] = None
 
     def stop(self) -> None:
@@ -157,17 +166,13 @@ class SafeRouteBridge:
             },
         )
 
-    def _write_serial_command(self, cmd: str) -> None:
-        if self.serial_conn and self.serial_conn.is_open:
-            try:
-                self.serial_conn.write((cmd.strip() + "\n").encode("utf-8"))
-            except Exception:
-                pass
-
     def _normalize_arduino_payload(self, raw: Dict[str, Any]) -> Dict[str, Any]:
         ts = raw.get("timestamp")
         if not isinstance(ts, str) or not ts.strip():
             ts = utc_now_iso()
+
+        # Fail safe: treat missing testMode as true
+        test_mode = True if "testMode" not in raw else bool(raw.get("testMode"))
 
         payload: Dict[str, Any] = dict(raw)
         payload["deviceId"] = str(raw.get("deviceId") or self.device_id)
@@ -177,7 +182,38 @@ class SafeRouteBridge:
         payload["serialPort"] = self.active_port or self.configured_port or "USB Serial"
         payload["baudRate"] = self.baud
         payload["deviceStatus"] = str(raw.get("deviceStatus") or "ONLINE")
+        payload["accelUnit"] = "g"
+        payload["testMode"] = test_mode
         return payload
+
+    def _record_and_get_peak_accel(
+        self, now: float, raw: Dict[str, Any]
+    ) -> Tuple[float, float, float, float, Optional[float]]:
+        ax = _safe_float(raw.get("accelX", raw.get("accelerationX", raw.get("ax"))), 0.0)
+        ay = _safe_float(raw.get("accelY", raw.get("accelerationY", raw.get("ay"))), 0.0)
+        az = _safe_float(raw.get("accelZ", raw.get("accelerationZ", raw.get("az"))), 1.0)
+        computed_mag = math.sqrt(ax * ax + ay * ay + az * az)
+        mag = _safe_float(raw.get("accelerationMagnitude"), computed_mag)
+        if mag <= 0.0 and computed_mag > 0.0:
+            mag = computed_mag
+
+        tilt_raw = raw.get("tiltAngle")
+        tilt_val: Optional[float] = None
+        if tilt_raw is not None and not isinstance(tilt_raw, bool):
+            try:
+                t = float(tilt_raw)
+                if math.isfinite(t):
+                    tilt_val = t
+            except (TypeError, ValueError):
+                tilt_val = None
+
+        self.accel_window.append((now, mag, ax, ay, az, tilt_val))
+        cutoff = now - ACCEL_PEAK_WINDOW_SEC
+        while self.accel_window and self.accel_window[0][0] < cutoff:
+            self.accel_window.popleft()
+
+        peak = max(self.accel_window, key=lambda item: item[1])
+        return peak[1], peak[2], peak[3], peak[4], peak[5]
 
     def process_arduino_line(self, line: str) -> None:
         line = line.strip()
@@ -199,59 +235,91 @@ class SafeRouteBridge:
 
         payload = self._normalize_arduino_payload(raw)
         now = time.monotonic()
+        peak_mag, peak_ax, peak_ay, peak_az, peak_tilt = self._record_and_get_peak_accel(now, raw)
 
-        accident_flag = bool(
-            payload.get("accidentDetected")
-            or str(payload.get("eventType", "")).upper() in ("POSSIBLE_ACCIDENT", "ACCIDENT")
+        test_mode = bool(payload["testMode"])
+        accident_warning = bool(raw.get("accidentWarning", False))
+        accident_confirmed = bool(raw.get("accidentConfirmed", False))
+        manual_sos = bool(raw.get("manualSOS", False))
+
+        legacy_accident = bool(
+            raw.get("accidentDetected")
+            or str(raw.get("eventType", "")).upper() in ("POSSIBLE_ACCIDENT", "ACCIDENT")
         )
-        sos_flag = bool(
-            payload.get("sos")
-            or str(payload.get("eventType", "")).upper() == "MANUAL_SOS"
-        )
-        cancel_flag = bool(
-            payload.get("warningCancelled")
-            or payload.get("cancelWarning")
-            or payload.get("pushButtonPressed")
-            or str(payload.get("eventType", "")).upper() == "FALSE_ALERT_CANCELLED"
+        legacy_sos = bool(
+            raw.get("sos")
+            or str(raw.get("eventType", "")).upper() == "MANUAL_SOS"
         )
 
-        # Deduplicate repeated accident flags across consecutive serial frames
-        if accident_flag:
-            if self.prev_accident_flag or (now - self.last_accident_forwarded_at) < ACCIDENT_DEDUP_WINDOW_SEC:
-                payload["accidentDetected"] = False
-                if payload.get("eventType") in ("POSSIBLE_ACCIDENT", "ACCIDENT"):
-                    payload["eventType"] = "NORMAL"
-            else:
-                self.last_accident_forwarded_at = now
-                log("ALERT", "New possible accident signal from Arduino UNO — forwarding to SafeRoute...")
-        self.prev_accident_flag = accident_flag
+        accident_active = accident_warning or accident_confirmed or legacy_accident
+        sos_active = manual_sos or legacy_sos
+        cancelled_from_warning = self.prev_accident_warning and (
+            not accident_warning and not accident_confirmed and not manual_sos
+        )
+        legacy_cancel = bool(
+            raw.get("warningCancelled")
+            or raw.get("cancelWarning")
+            or str(raw.get("eventType", "")).upper() == "FALSE_ALERT_CANCELLED"
+        )
+        cancel_active = cancelled_from_warning or legacy_cancel
 
-        # Deduplicate repeated manual SOS flags across consecutive serial frames
-        if sos_flag:
-            if self.prev_sos_flag or (now - self.last_sos_forwarded_at) < SOS_DEDUP_WINDOW_SEC:
-                payload["sos"] = False
-                if payload.get("eventType") == "MANUAL_SOS":
-                    payload["eventType"] = "NORMAL"
-            else:
-                self.last_sos_forwarded_at = now
-                log("SOS", "Manual SOS signal from Arduino UNO — forwarding immediate dispatch...")
-        self.prev_sos_flag = sos_flag
+        if not isinstance(payload.get("eventType"), str) or not str(payload.get("eventType")).strip():
+            payload["eventType"] = "NORMAL"
 
-        # Handle physical push-button warning cancellation without duplicates
-        if cancel_flag:
-            if not self.prev_cancel_flag and (now - self.last_cancel_forwarded_at) >= CANCEL_DEDUP_WINDOW_SEC:
-                self.last_cancel_forwarded_at = now
-                cancel_res = self._post_json(
-                    "/api/device/button",
-                    {
-                        "deviceId": payload["deviceId"],
-                        "action": "cancel",
-                        "timestamp": payload["timestamp"],
-                    },
+        # Rising-edge event detection only; testMode never triggers real emergencies
+        if not test_mode:
+            if accident_active and not self.prev_accident_active:
+                payload["accelX"] = round(peak_ax, 3)
+                payload["accelY"] = round(peak_ay, 3)
+                payload["accelZ"] = round(peak_az, 3)
+                payload["accelerationMagnitude"] = round(peak_mag, 3)
+                if peak_tilt is not None:
+                    payload["tiltAngle"] = round(peak_tilt, 2)
+                payload["eventType"] = "POSSIBLE_ACCIDENT"
+                payload["accidentDetected"] = True
+                log(
+                    "ALERT",
+                    f"Possible accident rising edge from Arduino UNO (peak {peak_mag:.2f}g) — forwarding to SafeRoute...",
                 )
-                if cancel_res:
-                    log("CANCEL", f"Button cancellation acknowledged -> alertState={cancel_res.get('alertState')}")
-        self.prev_cancel_flag = cancel_flag
+            else:
+                payload["accidentDetected"] = False
+                if str(payload.get("eventType", "")).upper() in ("POSSIBLE_ACCIDENT", "ACCIDENT"):
+                    payload["eventType"] = "NORMAL"
+
+            if sos_active and not self.prev_sos_active:
+                payload["eventType"] = "MANUAL_SOS"
+                payload["sos"] = True
+                log("SOS", "Manual SOS rising edge from Arduino UNO — forwarding immediate dispatch...")
+            else:
+                payload["sos"] = False
+                if str(payload.get("eventType", "")).upper() == "MANUAL_SOS":
+                    payload["eventType"] = "NORMAL"
+
+            if cancel_active and not self.prev_cancel_flag:
+                payload["eventType"] = "FALSE_ALERT_CANCELLED"
+                payload["pushButtonPressed"] = True
+                payload["warningCancelled"] = True
+                log("CANCEL", "Warning cancelled on Arduino UNO — forwarding cancellation to SafeRoute...")
+            else:
+                payload["warningCancelled"] = False
+                payload["pushButtonPressed"] = False
+                if str(payload.get("eventType", "")).upper() == "FALSE_ALERT_CANCELLED":
+                    payload["eventType"] = "NORMAL"
+        else:
+            payload["accidentDetected"] = False
+            payload["sos"] = False
+            payload["warningCancelled"] = False
+            payload["pushButtonPressed"] = False
+            payload["eventType"] = "TEST_EVENT" if (accident_active or sos_active) else "NORMAL"
+            if (accident_active and not self.prev_accident_active) or (
+                sos_active and not self.prev_sos_active
+            ):
+                log("TEST", "Test-mode event from Arduino UNO forwarded (testMode=true, no emergency dispatch).")
+
+        self.prev_accident_active = accident_active
+        self.prev_accident_warning = accident_warning
+        self.prev_sos_active = sos_active
+        self.prev_cancel_flag = cancel_active
 
         # Forward telemetry packet to POST /api/telemetry
         result = self._post_json("/api/telemetry", payload)
@@ -259,7 +327,7 @@ class SafeRouteBridge:
             alert_state = result.get("alertState", "NORMAL")
             workflow = result.get("workflowStatus", alert_state)
             classification = result.get("classification", "NORMAL_MOVEMENT")
-            buzzer_cmd = bool(result.get("buzzerCommand", False))
+            mode_tag = "TEST" if test_mode else "LIVE"
             gps_text = (
                 f"{payload.get('latitude')}, {payload.get('longitude')}"
                 if payload.get("gpsValid")
@@ -267,10 +335,9 @@ class SafeRouteBridge:
             )
             log(
                 "TX_OK",
-                f"Stored #{result.get('recordId', '-')} | state={workflow} | "
-                f"class={classification} | gps={gps_text} | buzzer={'ON' if buzzer_cmd else 'OFF'}",
+                f"[{mode_tag}] Stored #{result.get('recordId', '-')} | state={workflow} | "
+                f"class={classification} | gps={gps_text}",
             )
-            self._write_serial_command("BUZZER_ON" if buzzer_cmd else "BUZZER_OFF")
 
     def run(self) -> int:
         if not self.device_key:
@@ -355,7 +422,7 @@ def parse_args() -> argparse.Namespace:
         "--baud",
         type=int,
         default=DEFAULT_BAUD_RATE,
-        help="Serial baud rate matching Arduino Serial.begin() (default: 9600)",
+        help="Serial baud rate matching Arduino Serial.begin() (default: 57600)",
     )
     parser.add_argument(
         "--url",

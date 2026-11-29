@@ -92,11 +92,37 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
           </div>
           <div className="hidden sm:flex items-center gap-2 text-[11px] mt-0.5 font-mono">
             <span className={`font-semibold ${hardwareColor}`}>{hardwareLabel}</span>
+            {snapshot?.currentTelemetry?.source === 'arduino' && (
+              <>
+                <span className="text-slate-600" aria-hidden="true">
+                  ·
+                </span>
+                <span
+                  className={`px-1.5 py-0.5 rounded font-bold ${
+                    snapshot.currentTelemetry.testMode
+                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                      : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'
+                  }`}
+                >
+                  {snapshot.currentTelemetry.testMode ? 'TEST' : 'LIVE'}
+                </span>
+              </>
+            )}
+            {snapshot?.currentTelemetry?.mpu6050?.mpuReady === false && (
+              <>
+                <span className="text-slate-600" aria-hidden="true">
+                  ·
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/40 font-bold">
+                  MPU6050 FAULT
+                </span>
+              </>
+            )}
             <span className="text-slate-600" aria-hidden="true">
               ·
             </span>
             <span className={gpsAvailable ? 'text-sky-400' : 'text-slate-500'}>
-              {gpsAvailable ? 'GPS AVAILABLE' : 'GPS UNAVAILABLE'}
+              {gpsAvailable ? 'GPS AVAILABLE' : 'No GPS fix'}
             </span>
             <span className="text-slate-600" aria-hidden="true">
               ·

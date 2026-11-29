@@ -6,21 +6,24 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 const PRODUCTION_TELEMETRY_URL = 'https://chakra-py-qsxj.vercel.app/api/telemetry';
 
 const CANONICAL_PAYLOAD_EXAMPLE = `{
-  "deviceId": "SAFEROUTE_001",
-  "accelX": 0.12,
-  "accelY": 0.25,
-  "accelZ": 9.81,
-  "gyroX": 0.01,
-  "gyroY": 0.02,
-  "gyroZ": 0.03,
+  "accelX": -0.140,
+  "accelY": -0.019,
+  "accelZ": -0.986,
+  "accelerationMagnitude": 0.996,
+  "tiltAngle": 31.45,
   "vibration": false,
-  "accidentDetected": false,
-  "warningCancelled": false,
-  "latitude": 12.9716,
-  "longitude": 77.5946,
-  "gpsValid": true,
-  "sos": false,
-  "timestamp": "2026-11-28T06:30:00.000Z"
+  "recentVibration": false,
+  "mpuReady": true,
+  "accidentWarning": false,
+  "accidentConfirmed": false,
+  "manualSOS": false,
+  "testMode": false,
+  "buttonPressed": false,
+  "gpsValid": false,
+  "latitude": 0.000000,
+  "longitude": 0.000000,
+  "satellites": 0,
+  "warningSecondsLeft": 0
 }`;
 
 export const DeviceManagementPage: React.FC = () => {
@@ -58,10 +61,10 @@ export const DeviceManagementPage: React.FC = () => {
       ? `${onlineSensors}/${device.components.length} Modules Active`
       : 'No Live Sensor Data';
 
-  const arduinoSnippet = `// SafeRoute Arduino UNO R3 USB Serial Telemetry Sketch (9600 baud)
+  const arduinoSnippet = `// SafeRoute Arduino UNO R3 USB Serial Telemetry Sketch (57600 baud)
 // Hardware: Arduino UNO R3 + MPU6050 (A4/A5) + SW-420 (D2) + NEO-6M (D4/D3) + Buzzer (D8) + Button (D7)
 // Note: Arduino UNO has no built-in Wi-Fi and stores NO API secrets.
-// Connect via USB cable to your laptop running: python bridge/saferoute_bridge.py
+// Connect via USB cable to your laptop running: python bridge/saferoute_bridge.py --baud 57600
 
 #include <Wire.h>
 #include <SoftwareSerial.h>
@@ -80,7 +83,7 @@ const int MPU_ADDR = 0x68;
 unsigned long lastSendMs = 0;
 
 void setup() {
-  Serial.begin(9600);
+  Serial.begin(57600);
   gpsSerial.begin(9600);
   Wire.begin();
 
@@ -177,7 +180,7 @@ void loop() {
                 {device.name || 'SafeRoute Arduino UNO'}
               </h2>
               <p className="text-xs text-slate-400 font-mono">
-                Arduino UNO R3 → USB Serial (9600 baud) → Laptop Python Bridge → HTTPS → SafeRoute
+                Arduino UNO R3 → USB Serial (57600 baud) → Laptop Python Bridge → HTTPS → SafeRoute
               </p>
             </div>
           </div>
@@ -211,7 +214,7 @@ void loop() {
             <div className="text-[11px] font-mono text-slate-500">
               {hardwareTelemetry
                 ? `${hardwareTelemetry.io.serialPort} @ ${hardwareTelemetry.io.baudRate} baud`
-                : 'USB Cable (9600 baud)'}
+                : 'USB Cable (57600 baud)'}
             </div>
           </div>
 
@@ -440,7 +443,7 @@ void loop() {
               Arduino UNO Serial JSON Schema (Example)
             </h3>
             <p className="text-xs text-slate-400">
-              Single-line JSON printed by Arduino UNO over USB Serial (9600 baud) and forwarded to
+              Single-line JSON printed by Arduino UNO over USB Serial (57600 baud) and forwarded to
               SafeRoute by the Laptop Python Bridge.
             </p>
             <pre className="p-3.5 bg-[#060A13] border border-slate-800 rounded-lg text-[11px] font-mono text-sky-200 overflow-x-auto leading-relaxed">
